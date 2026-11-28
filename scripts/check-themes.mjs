@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { startRustApp, stopOwnedProcess } from "../test/helpers/rust-app.js";
+import { boxLayout } from "../public/shared/model.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const out = path.resolve(process.env.KV_SCREENSHOTS || path.join(root, "data", "theme-checks"));
@@ -149,6 +150,66 @@ try {
   assert.ok(["color del tema", "theme color"].includes(colors.text) && colors.resetDisabled && colors.stripe, JSON.stringify(colors));
   await shot("theme-editor-colors");
   console.log("PASS editor: theme colour fields and name stripe toggle");
+
+  const anchors = ["top-left", "top-right", "bottom-left", "bottom-right"];
+  const anchorSelect = "[data-path='presets[2].layout.anchor'] select";
+  assert.deepEqual(await evaluate(`Array.from(document.querySelector(${JSON.stringify(anchorSelect)}).options, o => o.value)`), ["none", ...anchors]);
+  await evaluate(`(() => {
+    const select = document.querySelector(${JSON.stringify(anchorSelect)});
+    select.value = 'bottom-left';
+    select.dispatchEvent(new Event('change'));
+  })()`);
+  assert.equal(await evaluate("document.querySelector('.pos-grid').closest('[hidden]') !== null"), true);
+  await evaluate(`new Promise((resolve, reject) => {
+    const deadline = Date.now() + 5000;
+    function check() {
+      const preview = document.querySelector('#pv-frame').contentDocument;
+      if (preview?.querySelector('#stage.is-anchored.ax-left.ay-bottom')) return resolve(true);
+      if (Date.now() > deadline) return reject(new Error('Editor preview did not update its growth anchor'));
+      requestAnimationFrame(check);
+    }
+    check();
+  })`);
+
+  await send("Page.navigate", { url: `${server.url}/overlay/neon?preview=1` });
+  await ready("#tiles");
+  await evaluate("import('/overlay/overlay.js').then(() => true)");
+  const members = ids.map((id) => ({ id, name: id }));
+  const layoutTiles = (preset, n) => evaluate(`new Promise(resolve => {
+    function readTiles(event) {
+      if (event.data?.type !== 'preview') return;
+      window.removeEventListener('message', readTiles);
+      resolve(Array.from(document.querySelectorAll('.tile'), e => e.getBoundingClientRect().toJSON()));
+    }
+    window.addEventListener('message', readTiles);
+    window.postMessage(${JSON.stringify({ type: "preview", config: { ...draft, presets: [preset] }, voice: { members: members.slice(0, n) } })}, location.origin);
+  })`);
+  for (const placement of ["canvas", "box"]) {
+    for (const [direction, anchor] of [...anchors.map((a) => ["grid", a]), ["row", "bottom-right"], ["column", "bottom-right"]]) {
+      const layout = { ...def.layout, placement, direction, anchor, room: 5, size: 100, columns: 4, offsetX: 20, offsetY: -12 };
+      const preset = { ...draft.presets[2], layout, mode: "reactive", users: [] };
+      const { width, height, bleed } = placement === "box" ? boxLayout(draft, preset) : { width: 1080, height: 1920, bleed: 0 };
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      const single = await layoutTiles(preset, 1);
+      const few = direction === "grid" ? await layoutTiles(preset, 4) : single;
+      const tiles = await layoutTiles(preset, 5);
+      const [first, second, , , last] = tiles;
+      const label = `${placement} ${direction} ${anchor}`;
+      const right = anchor.endsWith("right");
+      const bottom = anchor.startsWith("bottom");
+      const margin = layout.padding + bleed;
+      const x = (right ? width - margin : margin) + (placement === "canvas" ? layout.offsetX : 0);
+      const y = (bottom ? height - margin : margin) + (placement === "canvas" ? layout.offsetY : 0);
+      assert.deepEqual([first], single, `${label}: first tile starts in the same spot`);
+      assert.deepEqual(tiles.slice(0, few.length), few, `${label}: existing tiles stay put`);
+      assert.equal(right ? first.right : first.left, x, label);
+      assert.ok(Math.abs((bottom ? first.bottom : first.top) - y) < 0.1, label);
+      if (direction !== "column") assert.equal(second.left - first.left, (right ? -1 : 1) * (layout.size + layout.gap), label);
+      if (direction !== "row") assert.ok(bottom ? last.top < first.top : last.top > first.top, label);
+      if (direction === "grid") assert.equal(last.left, first.left, `${label}: wrap from the same side`);
+    }
+  }
+  console.log("PASS growth anchors: fixed tile positions and inward growth in the canvas and free box");
   await call("Browser.close");
   browserClosed = true;
 } catch (error) {

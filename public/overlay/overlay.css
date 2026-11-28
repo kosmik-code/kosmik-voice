@@ -39,6 +39,9 @@ body.kv-hidden #stage { opacity: 0; }
 #stage.ay-center { align-items: center; }
 #stage.ay-bottom { align-items: flex-end; }
 #stage.dir-row.ax-right #tiles { flex-direction: row-reverse; }
+#stage.is-anchored.dir-column.ay-bottom #tiles { flex-direction: column-reverse; }
+#stage.is-anchored.dir-grid.ax-right #tiles { direction: rtl; }
+#stage.is-anchored.dir-grid.ax-right .tile { direction: ltr; }
 
 /* Box placement: the page is a box that OBS moves and resizes. Room around the tiles for names, glows and
    badges; overlay.js scales #tiles down (towards the chosen corner) when more people join than it fits. */

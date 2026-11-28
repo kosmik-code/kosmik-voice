@@ -28,6 +28,7 @@ export const FIELDS = {
     columns: spec("layout", "columns", { kind: "int", def: 4, min: 1, max: 12 }),
     alignX: spec("layout", "alignX", { kind: "enum", def: "left" }, ["left", "center", "right"]),
     alignY: spec("layout", "alignY", { kind: "enum", def: "top" }, ["top", "center", "bottom"]),
+    anchor: spec("layout", "anchor", { kind: "enum", def: "none" }, ["none", "top-left", "top-right", "bottom-left", "bottom-right"]),
     offsetX: spec("layout", "offsetX", { kind: "int", def: 0, min: -4000, max: 4000 }),
     offsetY: spec("layout", "offsetY", { kind: "int", def: 0, min: -4000, max: 4000 }),
     gap: spec("layout", "gap", { kind: "int", def: 24, min: 0, max: 400 }),
