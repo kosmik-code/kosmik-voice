@@ -15,7 +15,7 @@ const TABS = ["discord", "users", "presets"];
 const IMAGE_SLOTS = ["idle", "talking", "muted", "deafened"];
 const LANG_KEY = "kv-editor-lang";
 // Preset fields shown up front; everything else lives under "Ajustes avanzados".
-const BASIC = { layout: ["alignX", "alignY", "size", "placement", "room"], style: ["showNames", "talkAnimation"] };
+const BASIC = { layout: ["alignX", "alignY", "anchor", "size", "placement", "room"], style: ["showNames", "talkAnimation"] };
 const isBox = (pr) => pr?.layout?.placement === "box";
 // Advanced style fields grouped under "Colores del tema" instead of the generic style grid.
 const THEME_COLOR_FIELDS = ["talkColor", "frameColor", "boxColor", "nameColor", "nameBg", "nameBorder", "accentColor", "nameStripe"];
@@ -1092,6 +1092,7 @@ function renderPresets() {
   const pick = (group) => Object.keys(FIELDS[group]).filter((k) => !BASIC[group].includes(k) && !(group === "style" && THEME_COLOR_FIELDS.includes(k))
     && !(group === "layout" && isBox(pr) && (k === "offsetX" || k === "offsetY")));
   const sizeSpec = FIELDS.layout.size;
+  const groupPosition = h("div", { hidden: pr.layout.anchor !== "none" }, positionPicker(i));
   return [
     h("div", { class: "card" },
       h("div", { class: "row-between", "data-path": "presets" },
@@ -1126,7 +1127,16 @@ function renderPresets() {
             : numberField(`presets[${i}].layout.room`, FIELDS.layout.room, { hint: t("ed.room.hint") })
           : selectField(`presets[${i}].canvas`, PRESET_LABELS.canvas, CANVASES, { onChange: onCanvas, hint: t("ed.canvasHint") }),
         themeField(i),
-        positionPicker(i),
+        h("div", { class: "stack" },
+          schemaFieldWith("layout", "anchor", {
+            onChange: () => {
+              groupPosition.hidden = pr.layout.anchor !== "none";
+              edited(`presets[${i}].layout.anchor`);
+            },
+            hint: t("ed.anchor.hint"),
+          }),
+          groupPosition,
+        ),
         h("div", { class: "stack" },
           numberField(`presets[${i}].layout.size`, sizeSpec, { label: t("ed.imageSize") }),
           schemaField("style", "talkAnimation"),

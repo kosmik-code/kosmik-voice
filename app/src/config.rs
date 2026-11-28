@@ -51,6 +51,11 @@ const LAYOUT: &[Field] = &[
     ("columns", Kind::Int(1, 12), Def::I(4)),
     ("alignX", Kind::Enum(&["left", "center", "right"]), Def::S("left")),
     ("alignY", Kind::Enum(&["top", "center", "bottom"]), Def::S("top")),
+    (
+        "anchor",
+        Kind::Enum(&["none", "top-left", "top-right", "bottom-left", "bottom-right"]),
+        Def::S("none"),
+    ),
     ("offsetX", Kind::Int(-4000, 4000), Def::I(0)),
     ("offsetY", Kind::Int(-4000, 4000), Def::I(0)),
     ("gap", Kind::Int(0, 400), Def::I(24)),
@@ -482,6 +487,7 @@ mod tests {
         let v = r.value.unwrap();
         assert_eq!(v["presets"][0]["layout"]["size"], 200);
         assert_eq!(v["presets"][0]["layout"]["gap"], 24);
+        assert_eq!(v["presets"][0]["layout"]["anchor"], "none");
         assert_eq!(v["users"][0]["images"], json!({ "idle": "", "talking": "", "muted": "", "deafened": "" }));
         assert_eq!(v["discord"]["clientId"], "");
     }

@@ -54,11 +54,14 @@ function heldState(t, now) {
 function applyPreset(p) {
   const { layout: l, style: s } = p;
   const radius = { square: "0px", rounded: `${Math.round(l.size * 0.16)}px`, circle: "50%" }[s.shape];
+  const anchored = (l.anchor ?? "none") !== "none";
+  const [alignY, alignX] = anchored ? l.anchor.split("-") : [l.alignY, l.alignX];
   // Box placement: the page is the box OBS moves around, so offsets don't apply and a grid uses only the
   // columns it needs. The bleed keeps names, glows and badges inside the page.
   const box = l.placement === "box" ? boxLayout(state.config, p) : null;
+  const columns = box?.cols ?? l.columns;
   const vars = {
-    "--size": `${l.size}px`, "--gap": `${l.gap}px`, "--pad": `${l.padding}px`, "--cols": box ? box.cols : l.columns,
+    "--size": `${l.size}px`, "--gap": `${l.gap}px`, "--pad": `${l.padding}px`, "--cols": columns,
     "--bleed": `${box ? box.bleed : 0}px`,
     "--talk": s.talkColor, "--idle-dim": s.idleDim, "--mute-dim": s.muteDim,
     "--name-size": `${s.nameSize}px`, "--radius": radius,
@@ -72,11 +75,13 @@ function applyPreset(p) {
   }
   stage.style.transform = !box && (l.offsetX || l.offsetY) ? `translate(${l.offsetX}px, ${l.offsetY}px)` : "";
   stage.className = [
-    `theme-${p.theme}`, box ? "is-box" : "", `shape-${s.shape}`, `dir-${l.direction}`, `ax-${l.alignX}`, `ay-${l.alignY}`,
+    `theme-${p.theme}`, box ? "is-box" : "", anchored ? "is-anchored" : "",
+    `shape-${s.shape}`, `dir-${l.direction}`, `ax-${alignX}`, `ay-${alignY}`,
     s.frame ? "has-frame" : "", s.talkGlow ? "" : "no-glow",
     s.showNames ? "" : "no-names", s.showRoles ? "" : "no-roles", s.showMuteIcon ? "" : "no-mute-icon",
     s.nameStripe === false ? "no-name-stripe" : "",
   ].filter(Boolean).join(" ");
+  return { columns, bottomGrid: anchored && alignY === "bottom" && l.direction === "grid" };
 }
 
 function makeNode() {
@@ -97,19 +102,22 @@ function render() {
     showDebug(`preset "${presetId}" not found`);
     return;
   }
-  applyPreset(preset);
+  const { columns, bottomGrid } = applyPreset(preset);
   const voice = demo ? demoVoice(state.config, preset, demo === "static" ? "static" : demoTick) : state.voice;
   const tiles = buildTiles(state.config, preset, voice);
+  const rows = Math.ceil(tiles.length / columns);
   const now = performance.now();
   let holding = false;
   const seen = new Set();
-  const ordered = tiles.map((t) => {
+  const ordered = tiles.map((t, i) => {
     seen.add(t.id);
     let el = nodes.get(t.id);
     if (!el) {
       el = makeNode();
       nodes.set(t.id, el);
     }
+    // CSS fills each row from the anchored side. Put the first row at the bottom when growing up.
+    el.style.gridRowStart = bottomGrid ? rows - Math.floor(i / columns) : "";
     const shown = demo === "static" ? t.state : heldState(t, now);
     if (shown !== t.state) holding = true;
     el.dataset.state = shown;
