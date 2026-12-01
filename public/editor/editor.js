@@ -4,7 +4,7 @@ import {
   FIELDS, PRESET_LABELS, USER_LABELS, SIM_STATES, uniquePresetId, mapErrors, describePath, isDirty, simulationVoice,
   newUser, removeUser, renameUserId, duplicatePreset, deletePreset, moveItem, assetUsers,
   statusText, getAt, setAt, knownPaths, newPreset, CANVASES, canvasSize, TEMPLATES, LIMIT_PRESETS, presetFromTemplate,
-  callMembers, setAlias, discordHelp, firstSteps, obsSetup, THEMES, pickLanguage,
+  callMembers, setAlias, discordHelp, firstSteps, obsSetup, THEMES, pickLanguage, OTHERS, peopleOrder, setPeopleOrder, firstSpot,
 } from "/editor/logic.js";
 import { t, parts, getLanguage, setLanguage } from "/editor/i18n.js";
 import { boxLayout } from "/shared/model.js";
@@ -234,6 +234,10 @@ function edited(path) {
       f.classList.remove("has-error");
       f.querySelectorAll(":scope > .field-error").forEach((e) => e.remove());
     }
+  }
+  // The people list says which end of the overlay its first person sits at, and whether everyone else shows.
+  if (/^presets\[\d+\]\.(layout\.(anchor|direction|alignX|alignY)|showUnlisted)$/.test(path)) {
+    document.querySelector(`[data-path="presets[${S.presetIdx}].users"]`)?.replaceWith(presetUsers());
   }
   refreshChrome();
   schedulePreview();
@@ -803,33 +807,50 @@ function renderUsers() {
 
 // ---------------------------------------------------------------- Presets tab
 
+/**
+ * "People and order". In a reactive preset the list holds an "Everyone else in the call" row: people above it
+ * sit at the start of the overlay, people below it at the far end. The hint says where the start is.
+ */
 function presetUsers() {
   const pr = preset();
   const i = S.presetIdx;
   const users = new Map(S.draft.users.map((u) => [u.id, u]));
-  const available = S.draft.users.filter((u) => u.id && !pr.users.includes(u.id));
+  const slots = pr.mode === "slots";
+  const list = slots ? [...pr.users, ...(pr.usersAfter ?? [])] : peopleOrder(pr);
+  const people = list.filter((id) => id !== OTHERS);
+  const write = (next) => change((d) => void setPeopleOrder(d.presets[i], next));
+  const available = S.draft.users.filter((u) => u.id && !people.includes(u.id));
   const add = h("select", { "aria-label": t("ed.pu.addAria") },
     h("option", { value: "", text: t("ed.pu.add") }),
     available.map((u) => h("option", { value: u.id, text: u.displayName || liveName(u.id) || u.id })),
   );
-  add.addEventListener("change", () => add.value && change((d) => void d.presets[i].users.push(add.value)));
-  const hint = pr.mode === "slots"
-    ? t("ed.pu.hintSlots")
-    : t("ed.pu.hintReactive");
+  add.addEventListener("change", () => {
+    if (!add.value) return;
+    // New people join the start of the overlay (above "everyone else"); move them below it to send them to the end.
+    const at = list.indexOf(OTHERS);
+    write(list.toSpliced(at < 0 ? list.length : at, 0, add.value));
+  });
   const nameOf = (id) => users.get(id)?.displayName || liveName(id) || id;
+  const othersHidden = !pr.showUnlisted;
+  const row = (id, j) => {
+    const others = id === OTHERS;
+    const name = others ? t("ed.pu.othersName") : nameOf(id);
+    return h("li", { class: others ? `others${othersHidden ? " is-hidden" : ""}` : "" },
+      h("span", { text: others ? t(othersHidden ? "ed.pu.othersHidden" : "ed.pu.others") : name }),
+      h("span", { class: "spacer" }),
+      h("button", { type: "button", class: "icon", "aria-label": t("ed.pu.upAria", { name }), title: t("ed.pu.up"), disabled: j === 0, onclick: () => write(moveItem(list, j, -1)), text: "▲" }),
+      h("button", { type: "button", class: "icon", "aria-label": t("ed.pu.downAria", { name }), title: t("ed.pu.down"), disabled: j === list.length - 1, onclick: () => write(moveItem(list, j, 1)), text: "▼" }),
+      others
+        ? h("button", { type: "button", class: "icon danger", style: "visibility:hidden", tabindex: "-1", "aria-hidden": "true", text: "✕" }) // keeps the arrows in line
+        : h("button", { type: "button", class: "icon danger", "aria-label": t("ed.pu.removeAria", { name }), title: t("ed.pu.remove"), onclick: () => write(list.toSpliced(j, 1)), text: "✕" }),
+    );
+  };
+  const start = t("ed.pu.start", { where: t(`ed.where.${firstSpot(pr.layout)}`) });
   return h("div", { class: "field wide", "data-path": `presets[${i}].users` },
     h("label", { text: t("ed.pu.label") }),
-    pr.users.length
-      ? h("ol", { class: "order" }, pr.users.map((id, j) => h("li", {},
-          h("span", { text: nameOf(id) }),
-          h("span", { class: "spacer" }),
-          h("button", { type: "button", class: "icon", "aria-label": t("ed.pu.upAria", { name: nameOf(id) }), title: t("ed.pu.up"), disabled: j === 0, onclick: () => change((d) => void (d.presets[i].users = moveItem(d.presets[i].users, j, -1))), text: "▲" }),
-          h("button", { type: "button", class: "icon", "aria-label": t("ed.pu.downAria", { name: nameOf(id) }), title: t("ed.pu.down"), disabled: j === pr.users.length - 1, onclick: () => change((d) => void (d.presets[i].users = moveItem(d.presets[i].users, j, 1))), text: "▼" }),
-          h("button", { type: "button", class: "icon danger", "aria-label": t("ed.pu.removeAria", { name: nameOf(id) }), title: t("ed.pu.remove"), onclick: () => change((d) => void d.presets[i].users.splice(j, 1)), text: "✕" }),
-        )))
-      : null,
+    people.length ? h("ol", { class: "order" }, list.map(row)) : null,
     available.length ? add : null,
-    h("small", { class: "hint", text: hint }),
+    h("small", { class: "hint", text: `${slots ? t("ed.pu.hintSlots") : t("ed.pu.hintReactive")} ${start}` }),
   );
 }
 

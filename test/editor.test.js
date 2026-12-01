@@ -32,6 +32,10 @@ import {
   obsSetup,
   USER_LABELS,
   THEMES,
+  OTHERS,
+  peopleOrder,
+  setPeopleOrder,
+  firstSpot,
 } from "../public/editor/logic.js";
 import { buildTiles, boxLayout } from "../public/shared/model.js";
 import { startRustApp } from "./helpers/rust-app.js";
@@ -261,6 +265,36 @@ test("duplicatePreset copies with a unique id; deletePreset keeps at least one",
   await saveConfig(c);
   const one = deletePreset(deletePreset(cfg(), 0), 0);
   assert.deepEqual(one.presets.map((p) => p.id), ["squad"]);
+});
+
+test("people order: moving someone below 'everyone else' sends them to the far end, and the server keeps it", async () => {
+  const c = cfg();
+  const p = c.presets[0];
+  p.users = [A, B];
+  assert.deepEqual(peopleOrder(p), [A, B, OTHERS]);
+  setPeopleOrder(p, moveItem(moveItem(peopleOrder(p), 0, 1), 1, 1)); // A down twice: past B, then past everyone else
+  assert.deepEqual([p.users, p.usersAfter], [[B], [A]]);
+  assert.deepEqual(peopleOrder(p), [B, OTHERS, A]);
+  const saved = await saveConfig(c);
+  assert.deepEqual([saved.presets[0].users, saved.presets[0].usersAfter], [[B], [A]]);
+  // Removing or renaming a user also updates the "after" list.
+  assert.deepEqual(removeUser(c, A).presets[0].usersAfter, []);
+  assert.deepEqual(renameUserId(c, A, C).presets[0].usersAfter, [C]);
+  // Fixed spots keep a single list.
+  const slots = { mode: "slots", users: [], usersAfter: [] };
+  setPeopleOrder(slots, [B, OTHERS, A]);
+  assert.deepEqual([slots.users, slots.usersAfter], [[B, A], []]);
+});
+
+test("firstSpot says where the overlay draws the first person", () => {
+  const l = (o) => ({ ...defaultPreset().layout, ...o });
+  assert.equal(firstSpot(l({ direction: "row", alignX: "left", anchor: "none" })), "left");
+  assert.equal(firstSpot(l({ direction: "row", alignX: "right", anchor: "none" })), "right");
+  assert.equal(firstSpot(l({ direction: "row", alignX: "left", anchor: "bottom-right" })), "right");
+  assert.equal(firstSpot(l({ direction: "column", alignY: "bottom", anchor: "none" })), "top");
+  assert.equal(firstSpot(l({ direction: "column", anchor: "bottom-left" })), "bottom");
+  assert.equal(firstSpot(l({ direction: "grid", anchor: "none" })), "top-left");
+  assert.equal(firstSpot(l({ direction: "grid", anchor: "bottom-right" })), "bottom-right");
 });
 
 test("moveItem moves within bounds and is a no-op at the edges", () => {

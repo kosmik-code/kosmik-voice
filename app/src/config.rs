@@ -292,34 +292,44 @@ fn check_preset(errors: &mut Vec<ConfigError>, p: &str, input: &Value, user_ids:
     check_field(errors, &format!("{p}.theme"), &theme, Kind::Enum(THEMES));
     check_field(errors, &format!("{p}.canvas"), &canvas, Kind::Enum(CANVASES));
     check_field(errors, &format!("{p}.showUnlisted"), &show_unlisted, Kind::Bool);
-    let mut users: Vec<Value> = Vec::new();
-    match present(input.get("users")) {
-        None => {}
-        Some(Value::Array(list)) if list.len() <= LIMIT_PRESET_USERS => {
-            for (i, uid) in list.iter().enumerate() {
-                if !uid.as_str().is_some_and(|s| user_ids.contains(s)) {
-                    errors.push(ConfigError { path: format!("{p}.users[{i}]"), message: "unknown user id".into() });
-                } else if users.contains(uid) {
-                    errors.push(ConfigError { path: format!("{p}.users[{i}]"), message: "listed twice".into() });
-                } else {
-                    users.push(uid.clone());
+    // "users" go first, before everyone else in the call; "usersAfter" go after everyone else. One person can be
+    // in only one of them, and the two together hold at most LIMIT_PRESET_USERS.
+    let mut listed: Vec<Value> = Vec::new();
+    let mut lists = [Vec::new(), Vec::new()];
+    for (key, out) in ["users", "usersAfter"].into_iter().zip(lists.iter_mut()) {
+        match present(input.get(key)) {
+            None => {}
+            Some(Value::Array(list)) if list.len() <= LIMIT_PRESET_USERS => {
+                for (i, uid) in list.iter().enumerate() {
+                    if !uid.as_str().is_some_and(|s| user_ids.contains(s)) {
+                        errors.push(ConfigError { path: format!("{p}.{key}[{i}]"), message: "unknown user id".into() });
+                    } else if listed.contains(uid) {
+                        errors.push(ConfigError { path: format!("{p}.{key}[{i}]"), message: "listed twice".into() });
+                    } else {
+                        listed.push(uid.clone());
+                        out.push(uid.clone());
+                    }
                 }
             }
+            Some(_) => errors.push(ConfigError {
+                path: format!("{p}.{key}"),
+                message: format!("must be a list of at most {LIMIT_PRESET_USERS} user ids"),
+            }),
         }
-        Some(_) => errors.push(ConfigError {
-            path: format!("{p}.users"),
-            message: format!("must be a list of at most {LIMIT_PRESET_USERS} user ids"),
-        }),
     }
+    if listed.len() > LIMIT_PRESET_USERS {
+        errors.push(ConfigError { path: format!("{p}.users"), message: format!("at most {LIMIT_PRESET_USERS} people per preset") });
+    }
+    let [users, users_after] = lists;
     Some(json!({
-        "id": id, "name": name, "mode": mode, "theme": theme, "canvas": canvas, "users": users,
+        "id": id, "name": name, "mode": mode, "theme": theme, "canvas": canvas, "users": users, "usersAfter": users_after,
         "showUnlisted": show_unlisted, "layout": layout, "style": style,
     }))
 }
 
 pub fn default_preset(id: &str, name: &str) -> Value {
     json!({
-        "id": id, "name": name, "mode": "reactive", "theme": "clean", "canvas": CANVASES[0], "users": [],
+        "id": id, "name": name, "mode": "reactive", "theme": "clean", "canvas": CANVASES[0], "users": [], "usersAfter": [],
         "showUnlisted": true, "layout": Value::Object(fill(LAYOUT, None)), "style": Value::Object(fill(STYLE, None)),
     })
 }
@@ -532,6 +542,27 @@ mod tests {
         assert_eq!(paths(&r), ["users[1].id", "presets[0].users[0]", "presets[0].users[2]", "presets[1].id"]);
         assert_eq!(r.errors[1].message, "unknown user id");
         assert_eq!(r.errors[2].message, "listed twice");
+    }
+
+    #[test]
+    fn people_after_everyone_else() {
+        const OTHER: &str = "222222222222222222";
+        let cfg = |users: Value, after: Value| {
+            validate_config(&json!({
+                "users": [{ "id": USER }, { "id": OTHER }],
+                "presets": [{ "id": "a", "name": "A", "users": users, "usersAfter": after }],
+            }))
+        };
+        let r = cfg(json!([OTHER]), json!([USER]));
+        assert!(r.ok());
+        let v = r.value.unwrap();
+        assert_eq!((v["presets"][0]["users"].clone(), v["presets"][0]["usersAfter"].clone()), (json!([OTHER]), json!([USER])));
+        // Older configs have no "usersAfter": it becomes an empty list.
+        assert_eq!(validate_config(&json!({ "users": [], "presets": [{ "id": "a", "name": "A" }] })).value.unwrap()["presets"][0]["usersAfter"], json!([]));
+        // Nobody sits at both ends, and the ids must be known.
+        assert_eq!(paths(&cfg(json!([USER]), json!([USER]))), ["presets[0].usersAfter[0]"]);
+        assert_eq!(paths(&cfg(json!([]), json!(["999999999999999999"]))), ["presets[0].usersAfter[0]"]);
+        assert_eq!(paths(&cfg(json!([]), json!("x"))), ["presets[0].usersAfter"]);
     }
 
     #[test]

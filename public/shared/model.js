@@ -45,17 +45,19 @@ export function buildTiles(config, preset, voice) {
   const users = new Map((config?.users ?? []).map((u) => [u.id, u]));
   const style = preset?.style;
 
+  const first = preset?.users ?? [];
+  const last = preset?.usersAfter ?? [];
+  const listed = [...first, ...last];
+
   if (preset?.mode === "slots") {
-    const ids = preset.users?.length ? preset.users : [...users.keys()];
+    const ids = listed.length ? listed : [...users.keys()];
     return ids.map((id, i) => tile(users.get(id), byId.get(id), i, style));
   }
 
-  const listed = preset?.users ?? [];
-  const ordered = listed.filter((id) => byId.has(id)).map((id) => byId.get(id));
-  if (!listed.length || preset.showUnlisted) {
-    for (const m of members) if (!listed.includes(m.id)) ordered.push(m);
-  }
-  return ordered.map((m, i) => tile(users.get(m.id), m, i, style));
+  // Listed people at the start, then everyone else in the call, then the people listed after everyone else.
+  const present = (ids) => ids.filter((id) => byId.has(id)).map((id) => byId.get(id));
+  const others = !listed.length || preset.showUnlisted ? members.filter((m) => !listed.includes(m.id)) : [];
+  return [...present(first), ...others, ...present(last)].map((m, i) => tile(users.get(m.id), m, i, style));
 }
 
 export function findPreset(config, id) {
@@ -77,10 +79,14 @@ function demoAvatar(i, label) {
  */
 export function demoVoice(config, preset, tick, labels = { guest: (n) => `Guest ${n}`, user: (n) => `User ${n}` }) {
   const users = config?.users ?? [];
-  let ids = preset?.users?.length ? [...preset.users] : users.map((u) => u.id);
+  const last = preset?.usersAfter ?? [];
+  const first = preset?.users?.length || last.length ? [...(preset?.users ?? [])] : users.map((u) => u.id);
   const names = new Map(users.map((u) => [u.id, u.displayName]));
-  // Reactive previews pad with guests; slots show exactly the configured slots.
-  if (preset?.mode !== "slots") for (let n = 1; ids.length < 4; n++) ids.push(`demo-${n}`);
+  // Reactive previews pad with guests (standing in for everyone else in the call, so they go between the two
+  // lists); slots show exactly the configured slots.
+  const guests = [];
+  if (preset?.mode !== "slots") for (let n = 1; first.length + guests.length + last.length < 4; n++) guests.push(`demo-${n}`);
+  let ids = [...first, ...guests, ...last];
   if (tick === "static") ids = ids.slice(0, 4);
   const members = ids.map((id, i) => {
     const name = names.get(id) || (id.startsWith("demo-") ? labels.guest(id.slice(5)) : labels.user(i + 1));
@@ -99,7 +105,7 @@ export function demoVoice(config, preset, tick, labels = { guest: (n) => `Guest 
 
 /** How many people a box-placed preset is sized for: every slot, or the preset's "room for" count. */
 export function boxCount(config, preset) {
-  if (preset?.mode === "slots") return Math.max(1, preset.users?.length || config?.users?.length || 1);
+  if (preset?.mode === "slots") return Math.max(1, (preset.users?.length ?? 0) + (preset.usersAfter?.length ?? 0) || config?.users?.length || 1);
   return Math.max(1, preset?.layout?.room ?? 4);
 }
 

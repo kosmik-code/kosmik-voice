@@ -140,6 +140,9 @@ body {
 .order li { display: flex; align-items: center; gap: 4px; padding: 3px 6px; background: var(--sunken); border-radius: var(--radius-sm); counter-increment: ord; }
 .order li::before { content: counter(ord); font: 700 12px var(--mono); color: var(--accent-text); width: 18px; }
 .order .spacer { flex: 1; }
+/* "Everyone else in the call": a placeholder row, not a person. */
+.order li.others { counter-increment: none; background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--muted); font-style: italic; }
+.order li.others::before { content: "…"; color: var(--muted); }
 .urls { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
 .url-row { display: flex; align-items: center; gap: 8px; }
 .url-label { font: 600 12px var(--font-label); letter-spacing: 0.05em; color: var(--accent-text); width: 46px; flex: none; }

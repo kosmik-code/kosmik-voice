@@ -2215,7 +2215,7 @@ dependencies = [
 
 [[package]]
 name = "kosmik-voice"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "axum",
  "base64 0.22.1",
