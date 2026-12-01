@@ -41,6 +41,25 @@ test("reactive with listed users: listed first in preset order, unlisted optiona
   assert.deepEqual(buildTiles(cfg(), { ...preset, showUnlisted: false }, voice).map((t) => t.id), [B, A]);
 });
 
+test("reactive with people after everyone else: they go at the far end", () => {
+  const D = "444444444444444444";
+  const preset = { ...defaultPreset(), users: [B], usersAfter: [A] };
+  const voice = { members: [member(A), member(C), member(B), member(D)] };
+  assert.deepEqual(buildTiles(cfg(), preset, voice).map((t) => t.id), [B, C, D, A]);
+  // Only "after" people listed: everyone else still shows, before them.
+  assert.deepEqual(buildTiles(cfg(), { ...preset, users: [] }, voice).map((t) => t.id), [C, B, D, A]);
+  // Everyone else hidden: the listed people keep their order.
+  assert.deepEqual(buildTiles(cfg(), { ...preset, showUnlisted: false }, voice).map((t) => t.id), [B, A]);
+  // Someone from the list who isn't in the call leaves no gap.
+  assert.deepEqual(buildTiles(cfg(), preset, { members: [member(C), member(A)] }).map((t) => t.id), [C, A]);
+});
+
+test("demo voice puts sample guests between the two lists", async () => {
+  const { demoVoice } = await import("../public/shared/model.js");
+  const v = demoVoice(cfg(), { ...defaultPreset(), users: [], usersAfter: [A] }, 0);
+  assert.deepEqual(v.members.map((m) => m.id), ["demo-1", "demo-2", "demo-3", A]);
+});
+
 test("slots: fixed order, offline placeholders, unlisted members hidden", () => {
   const preset = { ...defaultPreset(), mode: "slots", users: [A, B] };
   const tiles = buildTiles(cfg(), preset, { members: [member(C, { speaking: true }), member(B, { deafened: true })] });

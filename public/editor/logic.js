@@ -215,11 +215,43 @@ function avatar(i, label) {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-/** Ids of configured users in preview order: the preset's list first, then everyone else. */
+/** Ids of configured users in preview order: the preset's list, then everyone else, then the people after them. */
 function orderedUserIds(config, preset) {
   const all = (config?.users ?? []).map((u) => u.id);
-  const listed = (preset?.users ?? []).filter((id) => all.includes(id));
-  return [...listed, ...all.filter((id) => !listed.includes(id))];
+  const first = (preset?.users ?? []).filter((id) => all.includes(id));
+  const last = (preset?.usersAfter ?? []).filter((id) => all.includes(id));
+  return [...first, ...all.filter((id) => !first.includes(id) && !last.includes(id)), ...last];
+}
+
+/**
+ * Where the overlay draws the first person of a preset, following overlay.css: "left" | "right" (row),
+ * "top" | "bottom" (column), or a corner (grid).
+ */
+export function firstSpot(layout) {
+  const l = layout ?? {};
+  const anchored = (l.anchor ?? "none") !== "none";
+  const [y, x] = anchored ? l.anchor.split("-") : [l.alignY, l.alignX];
+  if (l.direction === "column") return anchored && y === "bottom" ? "bottom" : "top";
+  if (l.direction === "grid") return anchored ? l.anchor : "top-left";
+  return x === "right" ? "right" : "left";
+}
+
+/** Marks where "everyone else in the call" goes in a preset's people list. */
+export const OTHERS = "*";
+
+/** A preset's people list as the editor shows it: people before everyone else, OTHERS, people after. */
+export function peopleOrder(preset) {
+  return [...(preset?.users ?? []), OTHERS, ...(preset?.usersAfter ?? [])];
+}
+
+/** Writes an edited people list back: the people above OTHERS go first, the ones below it last. */
+export function setPeopleOrder(preset, list) {
+  const at = list.indexOf(OTHERS);
+  const people = list.filter((id) => id !== OTHERS);
+  // Fixed spots have no "everyone else": they keep one list.
+  const split = preset.mode === "slots" || at < 0 ? people.length : at;
+  preset.users = people.slice(0, split);
+  preset.usersAfter = people.slice(split);
 }
 
 /**
@@ -266,7 +298,10 @@ export function newUser(id = "", displayName = "") {
 export function removeUser(config, id) {
   const c = structuredClone(config);
   c.users = c.users.filter((u) => u.id !== id);
-  for (const p of c.presets) p.users = p.users.filter((u) => u !== id);
+  for (const p of c.presets) {
+    p.users = p.users.filter((u) => u !== id);
+    p.usersAfter = (p.usersAfter ?? []).filter((u) => u !== id);
+  }
   return c;
 }
 
@@ -274,7 +309,10 @@ export function renameUserId(config, from, to) {
   const c = structuredClone(config);
   const u = c.users.find((x) => x.id === from);
   if (u) u.id = to;
-  for (const p of c.presets) p.users = p.users.map((x) => (x === from ? to : x));
+  for (const p of c.presets) {
+    p.users = p.users.map((x) => (x === from ? to : x));
+    p.usersAfter = (p.usersAfter ?? []).map((x) => (x === from ? to : x));
+  }
   return c;
 }
 
@@ -358,7 +396,7 @@ export function knownPaths(config) {
 /** Builds the same shape as the Rust server's default preset, using FIELDS. */
 export function newPreset(id, name) {
   const fill = (g) => Object.fromEntries(Object.entries(FIELDS[g]).map(([k, f]) => [k, f.def]));
-  return { id, name, mode: "reactive", theme: "clean", canvas: CANVASES[0].value, users: [], showUnlisted: true, layout: fill("layout"), style: fill("style") };
+  return { id, name, mode: "reactive", theme: "clean", canvas: CANVASES[0].value, users: [], usersAfter: [], showUnlisted: true, layout: fill("layout"), style: fill("style") };
 }
 
 // ---------------------------------------------------------------- templates (S12)
