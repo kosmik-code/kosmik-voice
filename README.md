@@ -178,6 +178,10 @@ Pushing a `v*` tag that matches the version in `app/Cargo.toml` builds and signs
 | `public/editor/` | Web editor (`logic.js` is pure and tested) |
 | `public/editor/kosmik-ui.*` | Look shared with Kosmik Layouts and Kosmik Stagehand (keep all three copies identical) |
 
+## Support
+
+Kosmik Voice is free, with nothing locked behind a donation. If you enjoy it and want to contribute something, there's a [Ko-fi](https://ko-fi.com/kosmikgg).
+
 ## License
 
 [MIT](LICENSE) © 2026 Kosmik
