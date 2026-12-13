@@ -49,6 +49,8 @@ export const FIELDS = {
     idleDim: spec("style", "idleDim", { kind: "num", def: 0.65, min: 0, max: 1, step: 0.05 }),
     muteDim: spec("style", "muteDim", { kind: "num", def: 0.45, min: 0, max: 1, step: 0.05 }),
     hideWhenSilent: spec("style", "hideWhenSilent", { kind: "bool", def: false }),
+    hideMuted: spec("style", "hideMuted", { kind: "bool", def: false }),
+    hideWhenAlone: spec("style", "hideWhenAlone", { kind: "bool", def: false }),
     showMuteIcon: spec("style", "showMuteIcon", { kind: "bool", def: true }),
     offlineText: spec("style", "offlineText", { kind: "str", def: "OFFLINE", min: 0, max: 24 }),
     frameColor: spec("style", "frameColor", { kind: "optcolor", def: "" }),

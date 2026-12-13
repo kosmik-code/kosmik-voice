@@ -121,7 +121,7 @@ function render() {
     const shown = demo === "static" ? t.state : heldState(t, now);
     if (shown !== t.state) holding = true;
     el.dataset.state = shown;
-    const hidden = t.hidden && shown !== "talking";
+    const hidden = t.out || (t.hidden && shown !== "talking");
     const asset = Boolean(t.image?.startsWith("/assets/"));
     // has-asset: custom image (maybe a transparent cut-out); themes can outline its alpha instead of the box.
     el.className = `tile anim-${preset.style.talkAnimation}${hidden ? " is-hidden" : ""}${asset ? " has-asset" : ""}`;

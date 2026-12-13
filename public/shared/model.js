@@ -25,7 +25,7 @@ function pickImage(images, state, avatar) {
 
 const EMPTY_IMAGES = { idle: "", talking: "", muted: "", deafened: "" };
 
-function tile(user, member, slotIndex, style) {
+function tile(user, member, slotIndex, style, out = false) {
   const state = stateOf(member);
   const images = user?.images ?? EMPTY_IMAGES;
   return {
@@ -36,6 +36,8 @@ function tile(user, member, slotIndex, style) {
     roleColor: user?.roleColor || "",
     image: pickImage(images, state, member?.avatarUrl),
     hidden: Boolean(style?.hideWhenSilent) && state !== "talking",
+    // Hidden whatever happens (talking too): muted with hideMuted, or everyone when you're alone.
+    out,
   };
 }
 
@@ -48,16 +50,21 @@ export function buildTiles(config, preset, voice) {
   const first = preset?.users ?? [];
   const last = preset?.usersAfter ?? [];
   const listed = [...first, ...last];
+  // The call you follow always has you in it, so one person in it means you're alone.
+  const alone = Boolean(style?.hideWhenAlone) && members.length === 1;
+  const out = (m) => alone || (Boolean(style?.hideMuted) && Boolean(m?.muted || m?.deafened));
 
   if (preset?.mode === "slots") {
+    // Slots keep their places: a hidden one leaves its gap.
     const ids = listed.length ? listed : [...users.keys()];
-    return ids.map((id, i) => tile(users.get(id), byId.get(id), i, style));
+    return ids.map((id, i) => tile(users.get(id), byId.get(id), i, style, out(byId.get(id))));
   }
 
   // Listed people at the start, then everyone else in the call, then the people listed after everyone else.
+  // Whoever is out is left off, so the rest close up.
   const present = (ids) => ids.filter((id) => byId.has(id)).map((id) => byId.get(id));
   const others = !listed.length || preset.showUnlisted ? members.filter((m) => !listed.includes(m.id)) : [];
-  return [...present(first), ...others, ...present(last)].map((m, i) => tile(users.get(m.id), m, i, style));
+  return [...present(first), ...others, ...present(last)].filter((m) => !out(m)).map((m, i) => tile(users.get(m.id), m, i, style));
 }
 
 export function findPreset(config, id) {

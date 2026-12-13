@@ -78,6 +78,8 @@ const STYLE: &[Field] = &[
     ("idleDim", Kind::Num(0.0, 1.0), Def::F(0.65)),
     ("muteDim", Kind::Num(0.0, 1.0), Def::F(0.45)),
     ("hideWhenSilent", Kind::Bool, Def::B(false)),
+    ("hideMuted", Kind::Bool, Def::B(false)),
+    ("hideWhenAlone", Kind::Bool, Def::B(false)),
     ("showMuteIcon", Kind::Bool, Def::B(true)),
     ("offlineText", Kind::Str(0, 24), Def::S("OFFLINE")),
     // Theme colours: "" = the theme's own colour.

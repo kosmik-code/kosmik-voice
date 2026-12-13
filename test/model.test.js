@@ -95,6 +95,25 @@ test("hideWhenSilent hides non-talking tiles; null voice is treated as empty", (
   assert.deepEqual(buildTiles(cfg(), p, null), []);
 });
 
+test("hideMuted leaves muted and deafened people off; slots keep their place", () => {
+  const p = { ...defaultPreset(), style: { ...defaultPreset().style, hideMuted: true } };
+  const voice = { members: [member(A, { muted: true }), member(B, { speaking: true })] };
+  assert.deepEqual(buildTiles(cfg(), p, voice).map((t) => t.id), [B]);
+  assert.deepEqual(buildTiles(cfg(), p, { members: [member(A, { deafened: true }), member(B)] }).map((t) => t.id), [B]);
+  const slots = buildTiles(cfg(), { ...p, mode: "slots", users: [A, B] }, voice);
+  assert.deepEqual(slots.map((t) => [t.id, t.out]), [[A, true], [B, false]]);
+  assert.deepEqual(buildTiles(cfg(), defaultPreset(), voice).map((t) => t.id), [A, B], "off by default");
+});
+
+test("hideWhenAlone hides everyone while only you are in the call", () => {
+  const p = { ...defaultPreset(), style: { ...defaultPreset().style, hideWhenAlone: true } };
+  assert.deepEqual(buildTiles(cfg(), p, { members: [member(A, { speaking: true })] }), []);
+  assert.deepEqual(buildTiles(cfg(), p, { members: [member(A), member(B)] }).map((t) => t.id), [A, B]);
+  const slots = { ...p, mode: "slots", users: [A, B] };
+  assert.deepEqual(buildTiles(cfg(), slots, { members: [member(A, { speaking: true })] }).map((t) => t.out), [true, true]);
+  assert.deepEqual(buildTiles(cfg(), slots, { members: [] }).map((t) => t.out), [false, false], "not in a call: slots show as offline, as before");
+});
+
 test("demo voice: configured users present with a rotating speaker; static tick shows every state", async () => {
   const { demoVoice } = await import("../public/shared/model.js");
   const c = cfg();

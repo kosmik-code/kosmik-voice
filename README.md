@@ -87,6 +87,7 @@ The secret and the tokens are stored in `secrets.json` in the app's data folder 
 ### Features in depth
 
 - **Two kinds of overlay.** *Reactive*: everyone in the channel shows up and the picture swaps while they talk. *Slots*: each person has a fixed place, which shows `OFFLINE` while they're away.
+- **Who shows up** (*Advanced settings*): only whoever is talking, nobody who is muted or deafened (the rest close up; slots keep their places), or nobody at all while you're alone in the call, so a lone avatar doesn't sit on stream while you wait for friends.
 - **Images** per user for idle, talking, muted and deafened (PNG, GIF, WebP, JPG). A missing image falls back to the next one, ending at the live Discord avatar. Images are local files, so their URLs never expire.
 - **Talking animations**: bounce, shake, pulse or none. Optional glow, dimming while silent, dimming while muted, and mute/deafen badges. Animations always play in OBS, even when Windows has *Animation effects* turned off. A pause shorter than 300 ms doesn't count as silence, so the animation and glow don't flicker mid-sentence.
 - **Theme colours** (*Advanced settings › Theme colours*): frame, image background, name text, name background, name outline and accent. Leave one empty to keep the theme's own; use 8-digit hex such as `#00000000` for transparent. The Neón stripe beside the name can be turned off. Glass uses translucent fills, not a blur of other OBS sources.
