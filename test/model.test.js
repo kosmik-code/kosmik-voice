@@ -41,6 +41,14 @@ test("reactive with listed users: listed first in preset order, unlisted optiona
   assert.deepEqual(buildTiles(cfg(), { ...preset, showUnlisted: false }, voice).map((t) => t.id), [B, A]);
 });
 
+test("reactive with nobody approved hides even configured callers until unlisted people are allowed", () => {
+  const preset = { ...defaultPreset(), users: [], usersAfter: [], showUnlisted: false };
+  const voice = { members: [member(A), member(C, { speaking: true })] };
+  assert.deepEqual(buildTiles(cfg(), preset, voice), []);
+  delete preset.showUnlisted;
+  assert.deepEqual(buildTiles(cfg(), preset, voice).map((entry) => entry.id), [A, C]);
+});
+
 test("reactive with people after everyone else: they go at the far end", () => {
   const D = "444444444444444444";
   const preset = { ...defaultPreset(), users: [B], usersAfter: [A] };

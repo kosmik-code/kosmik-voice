@@ -208,7 +208,11 @@ function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onmessage = (e) => onMessage(JSON.parse(e.data));
   ws.onclose = () => {
-    state.status = null;
+    clearTimeout(holdTimer);
+    talkSeen.clear();
+    nodes.clear();
+    list.replaceChildren();
+    state = { config: null, voice: { channel: null, members: [] }, status: null };
     showDebug("reconnecting");
     setTimeout(connect, 2000);
   };

@@ -63,7 +63,7 @@ export function buildTiles(config, preset, voice) {
   // Listed people at the start, then everyone else in the call, then the people listed after everyone else.
   // Whoever is out is left off, so the rest close up.
   const present = (ids) => ids.filter((id) => byId.has(id)).map((id) => byId.get(id));
-  const others = !listed.length || preset.showUnlisted ? members.filter((m) => !listed.includes(m.id)) : [];
+  const others = preset.showUnlisted === false ? [] : members.filter((m) => !listed.includes(m.id));
   return [...present(first), ...others, ...present(last)].filter((m) => !out(m)).map((m, i) => tile(users.get(m.id), m, i, style));
 }
 

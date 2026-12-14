@@ -488,7 +488,12 @@ function renderDiscord() {
   const info = S.discord;
   const idInput = h("input", { type: "text", id: "discord-id", inputmode: "numeric", value: info?.clientId ?? "", placeholder: t("ed.discord.idPlaceholder"), spellcheck: "false", "aria-describedby": "discord-id-hint" });
   const secret = h("input", { type: "password", id: "discord-secret", value: "", autocomplete: "off", placeholder: info?.hasClientSecret ? t("ed.discord.secretKept") : t("ed.discord.secretPaste"), "aria-describedby": "discord-secret-hint" });
-  const msg = S.discordMsg;
+  const feedback = h("span", { role: "status", id: "discord-feedback" });
+  if (S.discordMsg) {
+    feedback.className = `msg tone-${S.discordMsg.tone}`;
+    feedback.textContent = t(S.discordMsg.key);
+  }
+  idInput.addEventListener("input", () => idInput.removeAttribute("aria-invalid"));
   const onSave = async (ev) => {
     ev.preventDefault();
     const body = { clientId: idInput.value.trim() };
@@ -503,8 +508,15 @@ function renderDiscord() {
       S.discordMsg = { tone: "ok", key: "ed.discord.savedMsg" };
       toast(t("ed.discord.savedToast"));
     } else {
-      S.discordMsg = { tone: "bad", key: r?.data?.error ? "ed.discord.badId" : "ed.discord.offline" };
-      toast(t("ed.discord.failToast"), "bad");
+      const invalid = r?.status === 400;
+      feedback.className = "msg tone-bad";
+      feedback.textContent = t(invalid ? "ed.discord.badId" : "ed.discord.offline");
+      if (invalid) {
+        idInput.setAttribute("aria-invalid", "true");
+        idInput.setAttribute("aria-describedby", "discord-id-hint discord-feedback");
+        idInput.focus();
+      }
+      return toast(t("ed.discord.failToast"), "bad");
     }
     render();
   };
@@ -553,7 +565,7 @@ function renderDiscord() {
         h("div", { class: "actions wide" },
           h("button", { type: "submit", class: "primary", text: t("ed.discord.submit") }),
           h("button", { type: "button", onclick: logout, disabled: !info?.hasToken, text: t("ed.discord.logout") }),
-          msg ? h("span", { class: `msg tone-${msg.tone}`, role: "status", text: t(msg.key) }) : null,
+          feedback,
         ),
       ),
       setUp ? guide : null,
@@ -620,8 +632,10 @@ function imageSlot(i, state, label) {
     type: "button", class: `drop-zone${current ? " has-image" : ""}`, onclick: () => file.click(),
     "aria-label": current ? t("ed.slot.ariaCurrent", { label, who, current }) : t("ed.slot.ariaEmpty", { label, who }),
   }, current ? h("img", { src: assetUrl(current), alt: "" }) : h("span", { class: "drop-text", text: t("ed.slot.drop") }));
+  const images = S.draft.users[i].images;
+  const fallback = state === "deafened" && images.muted ? "muted" : state !== "idle" && images.idle ? "idle" : null;
   const sel = h("select", { "aria-label": t("ed.slot.ariaSelect", { label, who }) },
-    h("option", { value: "", text: state === "idle" ? t("ed.slot.discordAvatar") : t("ed.slot.usesIdle", { idle: t("sim.idle") }) }),
+    h("option", { value: "", text: fallback ? t("ed.slot.usesIdle", { idle: t(`sim.${fallback}`) }) : t("ed.slot.discordAvatar") }),
     S.assets.map((a) => h("option", { value: a.name, text: a.name })),
     current && !S.assets.some((a) => a.name === current) ? h("option", { value: current, text: t("ed.slot.missing", { name: current }) }) : null,
   );
@@ -631,7 +645,7 @@ function imageSlot(i, state, label) {
     change(() => null);
   });
   const slot = h("div", { class: `slot field${state === "idle" ? " main" : ""}`, "data-path": path },
-    h("div", { class: "slot-head" }, h("strong", { text: label }), h("span", { class: "hint", text: state === "idle" ? t("ed.slot.required") : t("ed.slot.optional") })),
+    h("div", { class: "slot-head" }, h("strong", { text: label }), h("span", { class: "hint", text: t("ed.slot.optional") })),
     zone,
     sel,
     current ? h("button", { type: "button", class: "small", onclick: () => (setAt(S.draft, path, ""), change(() => null)), text: t("ed.slot.remove") }) : null,
@@ -660,7 +674,15 @@ function userCard(u, i) {
     placeholder: t("ed.user.idPlaceholder"),
     event: "change",
     onInput: (v) => {
-      S.draft = renameUserId(S.draft, S.draft.users[i].id, v.trim());
+      const previous = S.draft.users[i].id;
+      const next = v.trim();
+      if (previous === next) return;
+      S.draft = renameUserId(S.draft, previous, next);
+      if (Object.hasOwn(S.sim.states, previous)) {
+        S.sim.states[next] = S.sim.states[previous];
+        delete S.sim.states[previous];
+      }
+      renderSim();
     },
   });
   const alias = textField(p("displayName"), USER_LABELS.displayName, {
@@ -684,7 +706,7 @@ function userCard(u, i) {
       colorField(p("roleColor"), USER_LABELS.roleColor, { allowEmpty: true }),
     ),
     h("div", { class: "slots" }, IMAGE_SLOTS.map((s) => imageSlot(i, s, t(`sim.${s}`)))),
-    h("small", { class: "hint", text: t("ed.user.imagesHint", { idle: t("sim.idle") }) }),
+    h("small", { class: "hint", text: t("ed.user.imagesHint") }),
   );
 }
 
@@ -711,7 +733,12 @@ function onAliasInput(m, input) {
 
 function callPanel() {
   const members = callMembers(S.voice, S.draft);
-  return h("div", { class: "card picker", id: "call-panel" },
+  return h("div", { class: "card picker", id: "call-panel", onfocusout: (event) => {
+    const panel = event.currentTarget;
+    if (!panel.contains(event.relatedTarget)) requestAnimationFrame(() => {
+      if (panel.isConnected && !panel.contains(document.activeElement)) panel.replaceWith(callPanel());
+    });
+  } },
     h("h2", { text: t("ed.call.title") }),
     !S.voice?.channel
       ? h("p", { class: "empty", text: t("ed.call.none") })
@@ -831,7 +858,7 @@ function presetUsers() {
     write(list.toSpliced(at < 0 ? list.length : at, 0, add.value));
   });
   const nameOf = (id) => users.get(id)?.displayName || liveName(id) || id;
-  const othersHidden = !pr.showUnlisted;
+  const othersHidden = pr.showUnlisted === false;
   const row = (id, j) => {
     const others = id === OTHERS;
     const name = others ? t("ed.pu.othersName") : nameOf(id);
@@ -846,11 +873,14 @@ function presetUsers() {
     );
   };
   const start = t("ed.pu.start", { where: t(`ed.where.${firstSpot(pr.layout)}`) });
+  const hint = slots ? "ed.pu.hintSlots" : othersHidden ? "ed.pu.listOnly" : "ed.pu.hintReactive";
   return h("div", { class: "field wide", "data-path": `presets[${i}].users` },
     h("label", { text: t("ed.pu.label") }),
     people.length ? h("ol", { class: "order" }, list.map(row)) : null,
     available.length ? add : null,
-    h("small", { class: "hint", text: `${slots ? t("ed.pu.hintSlots") : t("ed.pu.hintReactive")} ${start}` }),
+    !slots && othersHidden && !people.length
+      ? h("small", { class: "hint tone-warn", role: "status", text: t("ed.pu.nobody") })
+      : h("small", { class: "hint", text: `${t(hint)} ${start}` }),
   );
 }
 
@@ -918,7 +948,7 @@ async function copyForObs(pr) {
   const o = obsSetup(pr, location.origin, S.draft);
   const saved = S.base.presets.some((p) => p.id === pr.id);
   await copyText(o.url, null);
-  setFlag("obsCopied", true);
+  if (saved) setFlag("obsCopied", true);
   if (saved) toast(t("ed.obs.copiedSaved", { width: o.width, height: o.height }));
   else toast(t("ed.obs.copiedUnsaved", { width: o.width, height: o.height }), "warn");
 }
@@ -929,6 +959,7 @@ const OBS_ERRORS = new Set(["obs_not_found", "obs_off", "obs_closed", "obs_auth"
 async function addToObs(pr, button) {
   const o = obsSetup(pr, location.origin, S.draft);
   if (!S.base.presets.some((p) => p.id === pr.id)) return toast(t("ed.obs.unsaved"), "warn");
+  if (!confirm(t("ed.obs.confirm", { name: pr.name }))) return;
   button.disabled = true;
   const r = await api("/api/obs/add", { method: "POST", body: { preset: pr.id, width: o.width, height: o.height } }).catch(() => ({ ok: false, status: 0, data: null }));
   button.disabled = false;
@@ -1008,27 +1039,48 @@ async function setHotkey(id, key) {
   return false;
 }
 
+let captureTimer;
+let pauseRequest = Promise.resolve();
+
+function pauseHotkeys(paused) {
+  pauseRequest = pauseRequest.then(() => api("/api/hotkeys/pause", { method: "POST", body: { paused } })).catch(() => {});
+  return pauseRequest;
+}
+
 async function startCapture(id) {
   S.hkCapture = id;
   S.hkError = null;
   renderHotkeys();
   // Let go of the hotkeys meanwhile, so even the current combination reaches this page.
-  await api("/api/hotkeys/pause", { method: "POST", body: { paused: true } }).catch(() => {});
-  $("#hk-capture")?.focus();
+  captureTimer = setTimeout(cancelCapture, 30000);
+  await pauseHotkeys(true);
+  if (S.hkCapture === id) $("#hk-capture")?.focus();
 }
 
-async function endCapture() {
+async function endCapture(restoreFocus = true) {
+  clearTimeout(captureTimer);
   const was = S.hkCapture;
   S.hkCapture = null;
   renderHotkeys();
-  if (was) await api("/api/hotkeys/pause", { method: "POST", body: { paused: false } }).catch(() => {});
+  if (!was) return;
+  if (restoreFocus) $(`[data-change-key="${CSS.escape(was)}"]`)?.focus();
+  await pauseHotkeys(false);
 }
+
+function cancelCapture() {
+  if (S.hkCapture) endCapture(false);
+}
+
+window.addEventListener("blur", cancelCapture);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) cancelCapture();
+});
 
 window.addEventListener("keydown", (e) => {
   if (!S.hkCapture) return;
   e.preventDefault();
   e.stopPropagation();
-  if (e.key === "Escape") return endCapture();
+  if (e.key === "Escape" || e.key === "Tab") return endCapture();
   if (["Control", "Alt", "Shift", "Meta", "AltGraph", "OS"].includes(e.key)) return; // wait for the real key
   const combo = comboFromEvent(e);
   if (!combo) {
@@ -1052,7 +1104,7 @@ function hotkeyRow(id, label) {
     h("span", { class: "hk-actions" },
       capturing
         ? h("button", { type: "button", class: "small", text: t("hk.cancel"), onclick: () => endCapture() })
-        : h("button", { type: "button", class: "small", text: t("hk.change"), onclick: () => startCapture(id) }),
+        : h("button", { type: "button", class: "small", "data-change-key": id, text: t("hk.change"), onclick: () => startCapture(id) }),
       !capturing && k.key !== k.default ? h("button", { type: "button", class: "small", text: t("hk.default", { key: k.default }), onclick: () => setHotkey(id, k.default) }) : null,
       !capturing && k.key ? h("button", { type: "button", class: "small", text: t("hk.off"), onclick: () => setHotkey(id, "") }) : null,
     ),
@@ -1084,7 +1136,7 @@ function renderHotkeys() {
 const isAdvanced = (p) => {
   const m = /^presets\[\d+\]\.(layout|style)\.(\w+)$/.exec(p);
   if (m) return !BASIC[m[1]].includes(m[2]);
-  return /^presets\[\d+\]\.(id|showUnlisted)$/.test(p);
+  return /^presets\[\d+\]\.id$/.test(p);
 };
 
 function renderPresets() {
@@ -1164,6 +1216,7 @@ function renderPresets() {
           schemaField("style", "showNames"),
         ),
         presetUsers(),
+        pr.mode === "reactive" ? boolField(`presets[${i}].showUnlisted`, PRESET_LABELS.showUnlisted) : null,
       ),
     ),
     obsCard(pr, saved),
@@ -1174,7 +1227,6 @@ function renderPresets() {
       h("h3", { text: t("ed.layoutTitle") }),
       h("div", { class: "grid2", "data-path": `presets[${i}].layout` },
         pick("layout").map((k) => schemaField("layout", k)),
-        pr.mode === "reactive" ? boolField(`presets[${i}].showUnlisted`, PRESET_LABELS.showUnlisted) : null,
         h("div", { class: "field", "data-path": `presets[${i}].id` },
           h("span", { class: "field-label", text: PRESET_LABELS.id }),
           h("code", { id: "preset-id", class: "id", text: pr.id }),
@@ -1520,6 +1572,7 @@ function renderConn() {
 
 function setTab(tab) {
   const next = TABS.includes(tab) ? tab : "discord";
+  if (next !== S.tab) cancelCapture();
   if (next !== S.tab) $("#panel").scrollTop = 0;
   S.tab = next;
   render();
