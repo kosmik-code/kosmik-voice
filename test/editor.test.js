@@ -30,6 +30,7 @@ import {
   discordHelp,
   firstSteps,
   obsSetup,
+  changedBoxes,
   USER_LABELS,
   THEMES,
   OTHERS,
@@ -37,7 +38,7 @@ import {
   setPeopleOrder,
   firstSpot,
 } from "../public/editor/logic.js";
-import { buildTiles, boxLayout } from "../public/shared/model.js";
+import { buildTiles, boxLayout, boxScale, liveColumns } from "../public/shared/model.js";
 import { startRustApp } from "./helpers/rust-app.js";
 
 let app;
@@ -419,6 +420,55 @@ test("box placement: old presets stay on the canvas; a box is sized for its peop
   assert.equal(o.box, true);
   assert.deepEqual([o.width, o.height], [b.width, b.height]);
   assert.equal(obsSetup({ ...p, layout: { ...p.layout, placement: "canvas" } }, "").box, false);
+});
+
+test("saving only syncs existing free boxes whose browser dimensions changed", () => {
+  const before = cfg();
+  const p = before.presets[0];
+  p.layout.placement = "box";
+  const saved = structuredClone(before);
+  const box = saved.presets[0];
+  box.layout.alignX = "right";
+  box.style.talkColor = "#ff0000";
+  saved.presets.push({ ...structuredClone(box), id: "new" });
+  assert.deepEqual(changedBoxes(before, saved), []);
+  box.layout.room++;
+  const { width, height } = obsSetup(box, "", saved);
+  assert.deepEqual(changedBoxes(before, saved), [{ preset: box.id, width, height }]);
+  box.layout.placement = "canvas";
+  assert.deepEqual(changedBoxes(before, saved), []);
+  p.mode = "slots";
+  p.users = [];
+  p.usersAfter = [];
+  const fewer = structuredClone(before);
+  fewer.users = [];
+  before.users = [{ id: A }, { id: B }];
+  assert.equal(changedBoxes(before, fewer).length, 1);
+});
+
+test("a changing call fits the fixed box, drops empty grid tracks and returns to full size", () => {
+  const p = newPreset("box", "Box");
+  Object.assign(p.layout, { placement: "box", room: 4, columns: 4, size: 100, gap: 10, padding: 0 });
+  p.style.showNames = false;
+  for (const direction of ["row", "column", "grid"]) {
+    p.layout.direction = direction;
+    const box = boxLayout({}, p);
+    for (const count of [1, 4, 9, 2]) {
+      const members = Array.from({ length: count }, (_, i) => ({ id: String(i) }));
+      const n = buildTiles({}, p, { members }).length;
+      assert.equal(n, count);
+      const cols = direction === "row" ? n : liveColumns(box, n);
+      if (direction === "grid") assert.equal(cols, Math.min(4, count));
+      const w = cols * 110 - 10 + 2 * box.bleed;
+      const h = Math.ceil(n / cols) * 110 - 10 + 2 * box.bleed;
+      const k = boxScale(box.width, box.height, w, h);
+      assert.equal(k === 1, count <= 4);
+      assert.ok(w * k <= box.width + 1e-6 && h * k <= box.height + 1e-6);
+      assert.deepEqual(boxLayout({}, p), box);
+    }
+  }
+  assert.equal(boxScale(20, 15, 200, 300), 0.05);
+  assert.equal(boxScale(800, 600, 800.5, 200), 800 / 800.5);
 });
 
 // ---------------------------------------------------------------- S12 templates

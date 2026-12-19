@@ -588,3 +588,17 @@ export function obsSetup(preset, origin, config) {
   const url = `${origin}/overlay/${encodeURIComponent(preset?.id ?? "")}`;
   return { url, width, height, box, text: t(box ? "obs.textBox" : "obs.text", { width, height }) };
 }
+
+/** Only persisted free boxes whose actual browser dimensions changed need an OBS update. */
+export function changedBoxes(before, saved) {
+  const changes = [];
+  for (const preset of saved.presets) {
+    if (preset.layout.placement !== "box") continue;
+    const previous = before.presets.find((p) => p.id === preset.id);
+    if (!previous) continue;
+    const old = obsSetup(previous, "", before);
+    const { width, height } = boxLayout(saved, preset);
+    if (old.width !== width || old.height !== height) changes.push({ preset: preset.id, width, height });
+  }
+  return changes;
+}

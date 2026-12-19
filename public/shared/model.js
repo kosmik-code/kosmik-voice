@@ -144,3 +144,15 @@ export function boxLayout(config, preset) {
     height: even(rows * (size + nameH) + (rows - 1) * gap + edge),
   };
 }
+
+/** Use only occupied grid tracks so a small call stays on its chosen edge. */
+export function liveColumns(box, count) {
+  return Math.max(1, Math.min(box.cols, count));
+}
+
+/** The measured list includes padding and bleed. Scale the margins with the tiles
+ * so even a browser viewport smaller than the original margins can show the call. */
+export function boxScale(width, height, contentWidth, contentHeight) {
+  if (Math.min(width, height, contentWidth, contentHeight) <= 0) return 1;
+  return Math.min(1, width / contentWidth, height / contentHeight);
+}

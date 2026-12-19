@@ -1,6 +1,6 @@
 // Overlay renderer. Live mode: /overlay/<preset> connects to /ws.
 // Preview mode (?preview=1, inside the editor iframe): data arrives by postMessage from the same origin.
-import { buildTiles, findPreset, demoVoice, boxLayout } from "/shared/model.js";
+import { buildTiles, findPreset, demoVoice, boxLayout, boxScale, liveColumns } from "/shared/model.js";
 
 const params = new URLSearchParams(location.search);
 let presetId = decodeURIComponent(location.pathname.split("/")[2] || "") || params.get("preset") || "main";
@@ -51,7 +51,7 @@ function heldState(t, now) {
   return t.state;
 }
 
-function applyPreset(p) {
+function applyPreset(p, count) {
   const { layout: l, style: s } = p;
   const radius = { square: "0px", rounded: `${Math.round(l.size * 0.16)}px`, circle: "50%" }[s.shape];
   const anchored = (l.anchor ?? "none") !== "none";
@@ -59,7 +59,7 @@ function applyPreset(p) {
   // Box placement: the page is the box OBS moves around, so offsets don't apply and a grid uses only the
   // columns it needs. The bleed keeps names, glows and badges inside the page.
   const box = l.placement === "box" ? boxLayout(state.config, p) : null;
-  const columns = box?.cols ?? l.columns;
+  const columns = box ? liveColumns(box, count) : l.columns;
   const vars = {
     "--size": `${l.size}px`, "--gap": `${l.gap}px`, "--pad": `${l.padding}px`, "--cols": columns,
     "--bleed": `${box ? box.bleed : 0}px`,
@@ -102,9 +102,9 @@ function render() {
     showDebug(`preset "${presetId}" not found`);
     return;
   }
-  const { columns, bottomGrid } = applyPreset(preset);
   const voice = demo ? demoVoice(state.config, preset, demo === "static" ? "static" : demoTick) : state.voice;
   const tiles = buildTiles(state.config, preset, voice);
+  const { columns, bottomGrid } = applyPreset(preset, tiles.length);
   const rows = Math.ceil(tiles.length / columns);
   const now = performance.now();
   let holding = false;
@@ -163,12 +163,9 @@ function render() {
 function fitBox() {
   list.style.transform = "";
   if (!stage.classList.contains("is-box")) return;
-  const cs = getComputedStyle(stage);
-  const w = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  const hgt = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-  if (!list.offsetWidth || !list.offsetHeight || w <= 0 || hgt <= 0) return;
-  const k = Math.min(1, w / list.offsetWidth, hgt / list.offsetHeight);
-  if (k < 0.995) list.style.transform = `scale(${k.toFixed(4)})`;
+  const rect = list.getBoundingClientRect();
+  const k = boxScale(stage.clientWidth, stage.clientHeight, rect.width, rect.height);
+  if (k < 1) list.style.transform = `scale(${k})`;
 }
 window.addEventListener("resize", fitBox);
 

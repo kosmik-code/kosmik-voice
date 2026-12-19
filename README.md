@@ -64,7 +64,9 @@ Changes you save in the editor show up in OBS straight away; no need to refresh 
 - **Several overlays:** each preset has its own OBS address, so you can have a bottom row in one scene and a big grid in another.
 - **Hide it for a moment:** **Ctrl+Alt+Shift+H** (or *Hide the overlay* in the tray menu) fades every overlay out, for a private call or a screen share. Press it again to bring them back. Change the keys (or turn the hotkey off) in **Presets › Hide the overlay**, which also has a button to do it from the editor. A Stream Deck's *Hotkey* action can press it for you. While it's hidden the editor says so, with a button to show it again.
 - **Pressing *Add it to OBS* again** doesn't make a copy: it updates the size of the source that's already there, and adds it to the current scene if it isn't in it yet.
-- **Moving it around in OBS:** set *Placement* to **Free box**. The source then only covers its people, so you can drag and resize it in OBS. *Room for* sets how many people the box is made for; if more join, everyone shrinks to fit. If you change the image size or the room later, update the width and height in OBS too.
+- **Moving it around in OBS.** Set *Placement* to **Free box**. Drag and resize it in OBS, or let [Kosmik Layouts](https://github.com/kosmik-code/kosmik-layouts) position it per game. *Room for* sets the space reserved for the call. As people join and leave, the tiles and margins scale down and back up inside that space. A small grid drops unused columns so it stays at the chosen edge.
+- **Changing the box size.** Save in the editor with OBS open. Voice looks for this preset directly in the current Program scene and updates the Browser dimensions if needed. If OBS was closed, its WebSocket server was off or the box was in a different scene, switch to that scene and press *Add it to OBS* again. For OBS on a different PC, enter the new width and height by hand.
+- **Recovering a box outside the canvas.** Press *Add it to OBS* again, even if its size is already correct. When adding or resizing a free box, Voice moves it just far enough to fit the OBS base canvas. If the box itself is too large, Voice scales it down proportionally. It keeps any position that already fits. Joining a call, speaking, switching games and moving the source in OBS never trigger a transform update.
 - **Positioning without a call:** add `?demo=1` to the end of the overlay address in OBS to see sample people while you place it.
 - **Updates:** when there's a new version, the tray menu shows *Install update* and the editor shows a banner with **Install now**. One click installs it and Kosmik Voice restarts by itself; your settings and pictures are kept, and OBS picks it up on its own.
 - **Your settings** live in `%APPDATA%\Kosmik Voice` (paste that into the Explorer address bar). Uninstalling keeps them unless you tick *Delete the application data*.
@@ -78,7 +80,9 @@ Changes you save in the editor show up in OBS straight away; no need to refresh 
 
 Kosmik Voice talks to the Discord desktop client through **local RPC**, the same channel StreamKit uses. Discord only lets an application's owner and its testers use local RPC, which is why you register your own app. The overlay pages get updates from the local server over a WebSocket. While Discord is closed, the app checks every second whether it has started (reading the Windows process list) and connects right away when it has, instead of waiting for its next retry.
 
-*Add it to OBS* uses OBS's own WebSocket server (obs-websocket v5, built into OBS 28+), with the port and password read from OBS's settings on this PC (`%APPDATA%\obs-studio\plugin_config\obs-websocket\config.json`). It opens one short connection per press: it looks for a Browser source already showing that overlay (and updates its size), or creates one named *Kosmik Voice* in the current scene. Nothing else in OBS is touched, and the password never reaches the browser.
+Voice opens a short connection to OBS on this PC when you press *Add it to OBS* or save a change to an existing free box's dimensions. It uses obs-websocket v5 (built into OBS 28+) with the port and password from `%APPDATA%\obs-studio\plugin_config\obs-websocket\config.json`. The password stays in the app.
+
+Voice identifies a Browser source by its local overlay address and preserves query options such as `?demo=1`. Only *Add it to OBS* can create a source or add it to a scene. Saving never enables a hidden item. OBS shares a Browser source's width and height across scenes. Voice adjusts the transform only on the matching item in the current Program scene. Groups and nested scenes are outside the automatic resize check.
 
 About the redirect: without a registered redirect, Discord answers the authorization with `Missing "redirect_uri" in request`. The app must not send a redirect itself, because Discord rejects that with `Redirect URI cannot be used in the RPC OAuth2 Authorization flow`. If authorization fails, the app stops retrying, so Discord doesn't show one popup after another. The raw error is under *Technical details* in the Discord tab. Fix the cause, then press **Save and connect** to retry.
 
@@ -130,7 +134,7 @@ The tray app checks the [latest GitHub release](https://github.com/kosmik-code/k
 ### Security
 
 - The server listens on `127.0.0.1` only.
-- Besides Discord and, when you press *Add it to OBS*, OBS on this PC, the only outbound request is the update check to GitHub. `KV_UPDATE_CHECK=0` turns it off.
+- Besides Discord and the local OBS connections described above, the only outbound request is the update check to GitHub. `KV_UPDATE_CHECK=0` turns it off.
 - Every request must carry a `127.0.0.1:<port>` or `localhost:<port>` Host header, which blocks DNS rebinding.
 - Every change needs a same-origin `Origin` header, and JSON bodies need `Content-Type: application/json`, so other websites can't change your config.
 - The WebSocket refuses foreign origins, so other websites can't read who is in your call.
