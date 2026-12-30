@@ -188,7 +188,7 @@ try {
     for (const [direction, anchor] of [...anchors.map((a) => ["grid", a]), ["row", "bottom-right"], ["column", "bottom-right"]]) {
       const layout = { ...def.layout, placement, direction, anchor, room: 5, size: 100, columns: 4, offsetX: 20, offsetY: -12 };
       const preset = { ...draft.presets[2], layout, mode: "reactive", users: [] };
-      const { width, height, bleed } = placement === "box" ? boxLayout(draft, preset) : { width: 1080, height: 1920, bleed: 0 };
+      const { width, height, bleed } = placement === "box" ? boxLayout(draft, preset) : { width: 1080, height: 1920, bleed: { top: 0, right: 0, bottom: 0, left: 0 } };
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       const single = await layoutTiles(preset, 1);
       const few = direction === "grid" ? await layoutTiles(preset, 4) : single;
@@ -197,9 +197,9 @@ try {
       const label = `${placement} ${direction} ${anchor}`;
       const right = anchor.endsWith("right");
       const bottom = anchor.startsWith("bottom");
-      const margin = layout.padding + bleed;
-      const x = (right ? width - margin : margin) + (placement === "canvas" ? layout.offsetX : 0);
-      const y = (bottom ? height - margin : margin) + (placement === "canvas" ? layout.offsetY : 0);
+      const margin = (side) => layout.padding + bleed[side];
+      const x = (right ? width - margin("right") : margin("left")) + (placement === "canvas" ? layout.offsetX : 0);
+      const y = (bottom ? height - margin("bottom") : margin("top")) + (placement === "canvas" ? layout.offsetY : 0);
       assert.deepEqual([first], single, `${label}: first tile starts in the same spot`);
       assert.deepEqual(tiles.slice(0, few.length), few, `${label}: existing tiles stay put`);
       assert.equal(right ? first.right : first.left, x, label);

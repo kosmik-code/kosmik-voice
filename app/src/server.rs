@@ -343,6 +343,15 @@ fn unique_name(dir: &Path, name: &str) -> String {
     (2..).map(|i| format!("{stem}-{i}{ext}")).find(|c| !dir.join(c).exists()).unwrap_or_default()
 }
 
+/// OBS alignment bits (left/right 1/2, top/bottom 4/8, centre 0) of where the overlay gathers its people.
+fn pinned_edge(layout: &Value) -> u64 {
+    let anchor = layout["anchor"].as_str().and_then(|a| a.split_once('-'));
+    let (y, x) = anchor.unwrap_or((layout["alignY"].as_str().unwrap_or(""), layout["alignX"].as_str().unwrap_or("")));
+    let x = match x { "left" => 1, "right" => 2, _ => 0 };
+    let y = match y { "top" => 4, "bottom" => 8, _ => 0 };
+    x | y
+}
+
 async fn api(st: Arc<AppState>, req: Request) -> Res {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
@@ -446,12 +455,17 @@ async fn api(st: Arc<AppState>, req: Request) -> Res {
             Ok(json_reply(200, &json!({ "paused": on })))
         }
         ("POST", "/api/obs/add" | "/api/obs/resize") => {
-            let resize_only = path == "/api/obs/resize";
+            // "resize" comes from the overlay page itself, running in OBS, as people join and leave.
+            let fit = path == "/api/obs/resize";
             let body = read_json(req).await?;
             let id = body["preset"].as_str().unwrap_or("").to_string();
             let size = |k: &str| body[k].as_u64().filter(|n| (1..=16384).contains(n)).map(|n| n as u32);
             let (Some(width), Some(height)) = (size("width"), size("height")) else {
                 return Err(HttpError::new(400, "width and height must be whole numbers from 1 to 16384"));
+            };
+            let full = if fit { size("fullWidth").zip(size("fullHeight")) } else { Some((width, height)) };
+            let Some(full) = full else {
+                return Err(HttpError::new(400, "fullWidth and fullHeight must be whole numbers from 1 to 16384"));
             };
             let _guard = st.obs_lock.lock().await;
             // Only saved presets: an unsaved one has no overlay page yet.
@@ -460,23 +474,33 @@ async fn api(st: Arc<AppState>, req: Request) -> Res {
                 return Err(HttpError { status: StatusCode::NOT_FOUND, body: json!({ "error": "unknown_preset", "message": "save the preset first" }) });
             };
             let free_box = preset["layout"]["placement"] == "box";
-            if resize_only && !free_box {
+            if fit && !free_box {
                 return Err(HttpError::new(409, "only free boxes can be resized automatically"));
             }
             let find = st.find_obs.clone();
             let settings = tokio::task::spawn_blocking(move || find()).await.unwrap_or(None);
-            let request = crate::obs::AddRequest {
-                port: st.port, preset_id: &id, preset_name: preset["name"].as_str().unwrap_or(""),
-                width, height, free_box, resize_only,
+            let result = if fit {
+                let search = body["search"].as_str().unwrap_or("");
+                let request = crate::obs::FitRequest { port: st.port, preset_id: &id, search, size: (width, height), full, pin: pinned_edge(&preset["layout"]) };
+                crate::obs::fit_to_call(settings, request).await
+            } else {
+                let request = crate::obs::AddRequest {
+                    port: st.port, preset_id: &id, preset_name: preset["name"].as_str().unwrap_or(""),
+                    width, height, free_box,
+                };
+                crate::obs::add_to_obs(settings, request).await
             };
-            match crate::obs::add_to_obs(settings, request).await {
-                Ok(done) if done["result"] == "absent" || done["result"] == "unchanged" => Ok(json_reply(200, &done)),
+            match result {
+                Ok(done) if fit => Ok(json_reply(200, &done)),
                 Ok(done) => {
                     crate::log::line(format!("[obs] {} \"{}\" in scene \"{}\"", done["result"].as_str().unwrap_or(""), done["name"].as_str().unwrap_or(""), done["scene"].as_str().unwrap_or("")));
                     Ok(json_reply(200, &done))
                 }
                 Err(e) => {
-                    crate::log::line(format!("[obs] {path}: {}", e.message));
+                    // Fitting is automatic: OBS being closed or its WebSocket server off isn't news on every join.
+                    if !fit || !matches!(e.code, "obs_not_found" | "obs_off" | "obs_closed") {
+                        crate::log::line(format!("[obs] {path}: {}", e.message));
+                    }
                     let status = if e.code == "obs_failed" { StatusCode::BAD_GATEWAY } else { StatusCode::CONFLICT };
                     Err(HttpError { status, body: json!({ "error": e.code, "message": e.message }) })
                 }
@@ -1035,7 +1059,7 @@ mod tests {
         let c = setup().await;
         let obs = crate::obs::fake::start("", crate::obs::fake::World { program: "Live".into(), ..Default::default() }).await;
         *c.obs.lock().unwrap() = Some(crate::obs::ObsSettings { enabled: true, url: obs.url.clone(), password: String::new() });
-        let body = json!({ "preset": "main", "width": 600, "height": 350 });
+        let body = json!({ "preset": "main", "search": "", "width": 600, "height": 350, "fullWidth": 900, "fullHeight": 350 });
         let resize = || c.json(Method::POST, "/api/obs/resize", &body).send();
         assert_eq!(resize().await.unwrap().status(), 409);
         assert!(obs.world.lock().unwrap().requests.is_empty());
@@ -1045,6 +1069,8 @@ mod tests {
         assert_eq!(resize().await.unwrap().json::<Value>().await.unwrap()["result"], "absent");
         let w = obs.world.lock().unwrap();
         assert!(w.inputs.is_empty() && w.items.is_empty() && w.patches.is_empty());
+        assert_eq!(pinned_edge(&json!({ "anchor": "none", "alignX": "right", "alignY": "center" })), 2);
+        assert_eq!(pinned_edge(&json!({ "anchor": "bottom-left", "alignX": "right", "alignY": "top" })), 9);
     }
 
     #[tokio::test]

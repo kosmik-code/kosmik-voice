@@ -1,6 +1,6 @@
 //! "Add to OBS": puts the overlay in OBS as a Browser source over OBS's own WebSocket server
 //! (obs-websocket v5, built into OBS 28+). The port and password are read from OBS's settings on
-//! this PC, so nothing has to be typed. Only explicit adds and saved box size changes open short connections.
+//! this PC, so nothing has to be typed. Only explicit adds and free boxes that fit themselves to the call open short connections.
 
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
@@ -157,24 +157,131 @@ pub struct AddRequest<'a> {
     pub width: u32,
     pub height: u32,
     pub free_box: bool,
-    /// Automatic saves may only resize an existing item in the program scene.
-    pub resize_only: bool,
+}
+
+/// A free box that hugs the people on screen, asked for by the overlay page running in OBS.
+pub struct FitRequest<'a> {
+    pub port: u16,
+    pub preset_id: &'a str,
+    /// The page's query string: a "?demo=1" copy shows other people, so each address is sized on its own.
+    pub search: &'a str,
+    pub size: (u32, u32),
+    /// Size of a full box, for items that would zoom or cut the tiles if the source changed with the call.
+    pub full: (u32, u32),
+    /// OBS alignment bits of the edge people gather at: it stays put when the size changes.
+    pub pin: u64,
+}
+
+async fn connect(settings: Option<ObsSettings>) -> Result<Session, ObsError> {
+    let settings = settings.ok_or_else(|| ObsError::new("obs_not_found", "OBS's settings weren't found on this PC"))?;
+    if !settings.enabled {
+        return Err(ObsError::new("obs_off", "OBS's WebSocket server is off"));
+    }
+    Session::open(&settings).await
 }
 
 /// Puts this overlay in OBS's current scene. A Browser source that already shows it is reused: its
 /// size is updated (its address is left alone, so a "?demo=1" stays), and it's added to the current
 /// scene if it isn't there. Otherwise a new one is created. Nothing else in OBS is touched.
 pub async fn add_to_obs(settings: Option<ObsSettings>, r: AddRequest<'_>) -> Result<Value, ObsError> {
-    let Some(settings) = settings else {
-        return Err(ObsError::new("obs_not_found", "OBS's settings weren't found on this PC"));
-    };
-    if !settings.enabled {
-        return Err(ObsError::new("obs_off", "OBS's WebSocket server is off"));
-    }
-    let mut s = Session::open(&settings).await?;
+    let mut s = connect(settings).await?;
     let result = add_in_session(&mut s, &r).await;
     s.close().await;
     result
+}
+
+/// Resizes the Browser sources with this page's address. Never creates, adds, shows or hides anything.
+pub async fn fit_to_call(settings: Option<ObsSettings>, r: FitRequest<'_>) -> Result<Value, ObsError> {
+    let mut s = connect(settings).await?;
+    let result = fit_in_session(&mut s, &r).await;
+    s.close().await;
+    result
+}
+
+async fn fit_in_session(s: &mut Session, r: &FitRequest<'_>) -> Result<Value, ObsError> {
+    let mut result = "absent";
+    let browsers = s.call("GetInputList", json!({ "inputKind": "browser_source" })).await?;
+    for input in browsers["inputs"].as_array().into_iter().flatten() {
+        let Some(name) = input["inputName"].as_str() else { continue };
+        let settings = s.call("GetInputSettings", json!({ "inputName": name })).await?;
+        let current = &settings["inputSettings"];
+        let url = current["url"].as_str().unwrap_or("");
+        let search = url.split('#').next().and_then(|u| u.find('?').map(|i| &u[i..])).unwrap_or("");
+        if current["is_local_file"] == true || !is_our_overlay(url, r.port, r.preset_id) || search != r.search {
+            continue;
+        }
+        if result == "absent" {
+            result = "unchanged";
+        }
+        // OBS leaves its own defaults out of the settings.
+        let dim = |k: &str, default: u32| current[k].as_u64().map_or(default, |n| n as u32);
+        let old = (dim("width", 800), dim("height", 600));
+        if old == r.size {
+            continue;
+        }
+        // A source has one size in every scene, so all its items matter, not just the one on air.
+        let mut items = Vec::new();
+        let scenes = s.call("GetSceneList", json!({})).await?;
+        for scene in scenes["scenes"].as_array().into_iter().flatten().filter_map(|i| i["sceneName"].as_str()) {
+            let list = s.call("GetSceneItemList", json!({ "sceneName": scene })).await?;
+            for item in list["sceneItems"].as_array().into_iter().flatten().filter(|i| i["sourceName"] == name) {
+                items.push((scene.to_string(), item.clone()));
+            }
+        }
+        let fixed = items.iter().any(|(_, item)| {
+            let t = &item["sceneItemTransform"];
+            t["boundsType"] != "OBS_BOUNDS_NONE" || ["cropLeft", "cropRight", "cropTop", "cropBottom"].iter().any(|k| t[*k].as_f64() != Some(0.0))
+        });
+        let new = if fixed { r.full } else { r.size };
+        if old == new {
+            continue;
+        }
+        if !fixed {
+            let video = s.call("GetVideoSettings", json!({})).await?;
+            for (scene, item) in &items {
+                if let Some(patch) = pin_transform(&video, &item["sceneItemTransform"], old, new, r.pin) {
+                    s.call("SetSceneItemTransform", json!({ "sceneName": scene, "sceneItemId": item["sceneItemId"], "sceneItemTransform": patch })).await?;
+                }
+            }
+        }
+        s.call("SetInputSettings", json!({ "inputName": name, "inputSettings": { "width": new.0, "height": new.1 }, "overlay": true })).await?;
+        result = "updated";
+    }
+    Ok(json!({ "result": result }))
+}
+
+/// Holds the item by the edge people gather at, so OBS itself keeps that edge still when the source changes
+/// size. Moving the alignment point doesn't move the picture. An item that was on the canvas stays on it.
+fn pin_transform(video: &Value, t: &Value, old: (u32, u32), new: (u32, u32), pin: u64) -> Option<Value> {
+    let (x, y) = (t["positionX"].as_f64()?, t["positionY"].as_f64()?);
+    let (sx, sy) = (t["scaleX"].as_f64()?, t["scaleY"].as_f64()?);
+    let (sin, cos) = t["rotation"].as_f64()?.to_radians().sin_cos();
+    let from = t["alignment"].as_u64()?;
+    // OBS_ALIGN_LEFT/RIGHT = 1/2, TOP/BOTTOM = 4/8. Center is zero.
+    let part = |a: u64, low: u64, high: u64| if a & low != 0 { 0.0 } else if a & high != 0 { 1.0 } else { 0.5 };
+    let bits = |mask: u64, changed: bool| if changed { pin & mask } else { from & mask };
+    let to = bits(3, old.0 != new.0) | bits(12, old.1 != new.1);
+    let dx = (part(to, 1, 2) - part(from, 1, 2)) * f64::from(old.0) * sx;
+    let dy = (part(to, 4, 8) - part(from, 4, 8)) * f64::from(old.1) * sy;
+    let mut patch = json!({});
+    if to != from {
+        patch["alignment"] = json!(to);
+        patch["positionX"] = json!(x + dx * cos - dy * sin);
+        patch["positionY"] = json!(y + dx * sin + dy * cos);
+    }
+    if fit_transform(video, t, old).is_none() {
+        let mut pinned = t.clone();
+        for (k, v) in patch.as_object()? {
+            pinned[k] = v.clone();
+        }
+        // Only ever nudged: an item too big for the canvas keeps the scale it was given.
+        if let Some(nudge) = fit_transform(video, &pinned, new).filter(|n| n.get("scaleX").is_none()) {
+            for (k, v) in nudge.as_object()? {
+                patch[k] = v.clone();
+            }
+        }
+    }
+    (!patch.as_object()?.is_empty()).then_some(patch)
 }
 
 async fn add_in_session(s: &mut Session, r: &AddRequest<'_>) -> Result<Value, ObsError> {
@@ -195,13 +302,7 @@ async fn add_in_session(s: &mut Session, r: &AddRequest<'_>) -> Result<Value, Ob
             Err(e) if e.status == Some(600) => None,
             Err(e) => return Err(e),
         };
-        if r.resize_only && item.is_none() {
-            continue;
-        }
         let changed = current["width"] != r.width || current["height"] != r.height;
-        if r.resize_only && !changed {
-            return Ok(json!({ "result": "unchanged" }));
-        }
         if changed {
             s.call("SetInputSettings", json!({ "inputName": name, "inputSettings": size, "overlay": true })).await?;
         }
@@ -212,9 +313,6 @@ async fn add_in_session(s: &mut Session, r: &AddRequest<'_>) -> Result<Value, Ob
         };
         fit_item(s, &scene, &item, r).await?;
         return Ok(json!({ "result": "updated", "name": name, "scene": scene, "addedToScene": added }));
-    }
-    if r.resize_only {
-        return Ok(json!({ "result": "absent" }));
     }
 
     // Source names are shared by inputs and scenes in OBS.
@@ -249,7 +347,7 @@ async fn fit_item(s: &mut Session, scene: &str, item: &Value, r: &AddRequest<'_>
     let video = s.call("GetVideoSettings", json!({})).await?;
     let mut target = json!({ "sceneName": scene, "sceneItemId": item["sceneItemId"] });
     let response = s.call("GetSceneItemTransform", target.clone()).await?;
-    if let Some(patch) = fit_transform(&video, &response["sceneItemTransform"], r) {
+    if let Some(patch) = fit_transform(&video, &response["sceneItemTransform"], (r.width, r.height)) {
         target["sceneItemTransform"] = patch;
         s.call("SetSceneItemTransform", target).await?;
     }
@@ -258,7 +356,7 @@ async fn fit_item(s: &mut Session, scene: &str, item: &Value, r: &AddRequest<'_>
 
 /// Clamp the rotated rectangle relative to the OBS alignment point. Keep all user
 /// transform fields unless translation alone cannot fit the item on the base canvas.
-fn fit_transform(video: &Value, t: &Value, r: &AddRequest<'_>) -> Option<Value> {
+fn fit_transform(video: &Value, t: &Value, size: (u32, u32)) -> Option<Value> {
     let (cw, ch) = (video["baseWidth"].as_f64()?, video["baseHeight"].as_f64()?);
     let (x, y) = (t["positionX"].as_f64()?, t["positionY"].as_f64()?);
     let alignment = t["alignment"].as_u64()?;
@@ -268,8 +366,8 @@ fn fit_transform(video: &Value, t: &Value, r: &AddRequest<'_>) -> Option<Value> 
     let (w, h) = if bounded {
         (t["boundsWidth"].as_f64()?, t["boundsHeight"].as_f64()?)
     } else {
-        let w = r.width as f64 - t["cropLeft"].as_f64()? - t["cropRight"].as_f64()?;
-        let h = r.height as f64 - t["cropTop"].as_f64()? - t["cropBottom"].as_f64()?;
+        let w = f64::from(size.0) - t["cropLeft"].as_f64()? - t["cropRight"].as_f64()?;
+        let h = f64::from(size.1) - t["cropTop"].as_f64()? - t["cropBottom"].as_f64()?;
         if w <= 0.0 || h <= 0.0 {
             return None;
         }
@@ -361,6 +459,10 @@ pub mod fake {
         match t {
             "GetVideoSettings" => Ok(world.video.clone()),
             "GetSceneItemTransform" => Ok(json!({ "sceneItemTransform": world.transform })),
+            "GetSceneItemList" => {
+                let items = world.items.iter().enumerate().filter(|(_, i)| d["sceneName"] == i.0.as_str());
+                Ok(json!({ "sceneItems": items.map(|(p, i)| json!({ "sceneItemId": p + 1, "sourceName": i.1, "sceneItemTransform": world.transform })).collect::<Vec<_>>() }))
+            }
             "SetSceneItemTransform" => {
                 world.patches.push(d.clone());
                 Ok(json!({}))
@@ -461,7 +563,7 @@ mod tests {
     }
 
     fn req<'a>(width: u32, height: u32) -> AddRequest<'a> {
-        AddRequest { port: 7429, preset_id: "main", preset_name: "Main", width, height, free_box: true, resize_only: false }
+        AddRequest { port: 7429, preset_id: "main", preset_name: "Main", width, height, free_box: true }
     }
 
     fn transform() -> Value {
@@ -480,18 +582,18 @@ mod tests {
         t["positionY"] = json!(400);
         t["cropLeft"] = json!(50);
         t["scaleX"] = json!(0.5);
-        assert_eq!(fit_transform(&video, &t, &req(750, 200)), None);
-        assert_eq!(fit_transform(&video, &t, &req(850, 200)), Some(json!({ "positionX": 600.0 })));
+        assert_eq!(fit_transform(&video, &t, (750, 200)), None);
+        assert_eq!(fit_transform(&video, &t, (850, 200)), Some(json!({ "positionX": 600.0 })));
         t["alignment"] = json!(0);
         t["positionY"] = json!(-20);
-        assert_eq!(fit_transform(&video, &t, &req(850, 200)), Some(json!({ "positionY": 100.0 })));
+        assert_eq!(fit_transform(&video, &t, (850, 200)), Some(json!({ "positionY": 100.0 })));
         t["alignment"] = json!(10);
-        assert_eq!(fit_transform(&video, &t, &req(850, 200)), Some(json!({ "positionY": 200.0 })));
+        assert_eq!(fit_transform(&video, &t, (850, 200)), Some(json!({ "positionY": 200.0 })));
         t["boundsType"] = json!("OBS_BOUNDS_SCALE_INNER");
         t["boundsWidth"] = json!(120);
         t["boundsHeight"] = json!(90);
-        assert_eq!(fit_transform(&video, &t, &req(1600, 900)), Some(json!({ "positionY": 90.0 })));
-        assert_eq!(fit_transform(&Value::Null, &t, &req(10, 10)), None);
+        assert_eq!(fit_transform(&video, &t, (1600, 900)), Some(json!({ "positionY": 90.0 })));
+        assert_eq!(fit_transform(&Value::Null, &t, (10, 10)), None);
     }
 
     #[test]
@@ -499,43 +601,92 @@ mod tests {
         let video = json!({ "baseWidth": 800, "baseHeight": 600 });
         let mut t = transform();
         t["scaleX"] = json!(-2);
-        assert_eq!(fit_transform(&video, &t, &req(800, 400)), Some(json!({ "positionX": 800.0, "scaleX": -1.0, "scaleY": 0.5 })));
+        assert_eq!(fit_transform(&video, &t, (800, 400)), Some(json!({ "positionX": 800.0, "scaleX": -1.0, "scaleY": 0.5 })));
         t["scaleX"] = json!(1);
         t["rotation"] = json!(90);
-        let patch = fit_transform(&video, &t, &req(300, 150)).unwrap();
+        let patch = fit_transform(&video, &t, (300, 150)).unwrap();
         assert!((patch["positionX"].as_f64().unwrap() - 150.0).abs() < 1e-6);
         assert!(patch.get("rotation").is_none());
     }
 
+    fn fit(size: (u32, u32), pin: u64) -> FitRequest<'static> {
+        FitRequest { port: 7429, preset_id: "main", search: "", size, full: (600, 300), pin }
+    }
+
+    #[test]
+    fn a_changing_size_keeps_the_chosen_edge_still_and_on_the_canvas() {
+        let video = json!({ "baseWidth": 1000, "baseHeight": 600 });
+        let mut t = transform();
+        t["positionX"] = json!(100);
+        t["positionY"] = json!(50);
+        t["scaleX"] = json!(0.5);
+        t["scaleY"] = json!(0.5);
+        assert_eq!(pin_transform(&video, &t, (400, 200), (200, 200), 5), None, "already held by that corner");
+        // Right edge: 100 + 400 * 0.5. The height didn't change, so its alignment is left alone.
+        assert_eq!(pin_transform(&video, &t, (400, 200), (200, 200), 10), Some(json!({ "alignment": 6, "positionX": 300.0, "positionY": 50.0 })));
+        // Centre.
+        assert_eq!(pin_transform(&video, &t, (400, 200), (200, 100), 0), Some(json!({ "alignment": 0, "positionX": 200.0, "positionY": 100.0 })));
+        // Growing to 500 wide from x = 700 would leave the canvas.
+        t["positionX"] = json!(700);
+        assert_eq!(pin_transform(&video, &t, (400, 200), (1000, 200), 5), Some(json!({ "positionX": 500.0 })));
+        // Parked off the canvas on purpose: not pulled in. Too big for it: not scaled.
+        t["positionX"] = json!(1200);
+        assert_eq!(pin_transform(&video, &t, (400, 200), (1000, 200), 5), None);
+        t["positionX"] = json!(0);
+        assert_eq!(pin_transform(&video, &t, (400, 200), (2400, 200), 5), None);
+        // Rotated a quarter turn, the source's right edge points down.
+        t = transform();
+        t["positionX"] = json!(500);
+        t["rotation"] = json!(90);
+        let patch = pin_transform(&video, &t, (400, 200), (200, 200), 6).unwrap();
+        assert!((patch["positionX"].as_f64().unwrap() - 500.0).abs() < 1e-6 && (patch["positionY"].as_f64().unwrap() - 400.0).abs() < 1e-6);
+    }
+
     #[tokio::test]
-    async fn auto_resize_only_updates_the_matching_program_item_once() {
+    async fn fitting_the_call_resizes_only_this_address_and_holds_it_in_every_scene() {
         let obs = start("", World {
             program: "Live".into(),
+            scenes: vec!["Live".into(), "Away".into()],
             inputs: vec![
-                ("Other".into(), "browser_source".into(), json!({ "url": "http://localhost:7429/overlay/main-2" })),
-                ("Voice".into(), "browser_source".into(), json!({ "url": "http://localhost:7429/overlay/main?demo=1", "width": 100, "height": 100, "fps": 60 })),
+                ("Other".into(), "browser_source".into(), json!({ "url": "http://localhost:7429/overlay/main-2", "width": 1, "height": 1 })),
+                ("Demo".into(), "browser_source".into(), json!({ "url": "http://localhost:7429/overlay/main?demo=1", "width": 1, "height": 1 })),
+                ("Voice".into(), "browser_source".into(), json!({ "url": "http://localhost:7429/overlay/main", "width": 600, "height": 300, "fps": 60 })),
             ],
-            items: vec![("Away".into(), "Voice".into())],
+            items: vec![("Away".into(), "Voice".into()), ("Live".into(), "Demo".into()), ("Live".into(), "Voice".into())],
             video: json!({ "baseWidth": 800, "baseHeight": 600 }),
             transform: transform(),
             ..Default::default()
         }).await;
-        let resize = || AddRequest { resize_only: true, ..req(400, 250) };
-        assert_eq!(add_to_obs(settings(&obs.url, ""), resize()).await.unwrap()["result"], "absent");
+        let run = |r| fit_to_call(settings(&obs.url, ""), r);
+        assert_eq!(run(FitRequest { preset_id: "gone", ..fit((200, 300), 6) }).await.unwrap()["result"], "absent");
+        assert_eq!(run(fit((200, 300), 6)).await.unwrap()["result"], "updated");
+        assert_eq!(run(fit((200, 300), 6)).await.unwrap()["result"], "unchanged");
         {
-            let mut w = obs.world.lock().unwrap();
-            assert_eq!(w.items.len(), 1);
-            assert_eq!(w.inputs[1].2["width"], 100);
-            w.items.push(("Live".into(), "Voice".into()));
-            w.transform["positionX"] = json!(690);
+            let w = obs.world.lock().unwrap();
+            let held = json!({ "alignment": 6, "positionX": 600.0, "positionY": 0.0 });
+            assert_eq!(w.patches, vec![
+                json!({ "sceneName": "Live", "sceneItemId": 3, "sceneItemTransform": held }),
+                json!({ "sceneName": "Away", "sceneItemId": 1, "sceneItemTransform": held }),
+            ]);
+            assert_eq!(w.inputs[2].2, json!({ "url": "http://localhost:7429/overlay/main", "width": 200, "height": 300, "fps": 60 }));
+            assert!(w.inputs[0].2["width"] == 1 && w.inputs[1].2["width"] == 1);
+            assert!(!w.requests.iter().any(|r| r.starts_with("Create")));
         }
-        assert_eq!(add_to_obs(settings(&obs.url, ""), resize()).await.unwrap()["result"], "updated");
-        assert_eq!(add_to_obs(settings(&obs.url, ""), resize()).await.unwrap()["result"], "unchanged");
-        let w = obs.world.lock().unwrap();
-        assert_eq!(w.patches, vec![json!({ "sceneName": "Live", "sceneItemId": 2, "sceneItemTransform": { "positionX": 400.0 } })]);
-        assert_eq!(w.inputs[1].2, json!({ "url": "http://localhost:7429/overlay/main?demo=1", "width": 400, "height": 250, "fps": 60 }));
-        assert_eq!(w.requests.iter().filter(|r| *r == "SetInputSettings").count(), 1);
-        assert!(!w.requests.iter().any(|r| r.starts_with("Create")));
+
+        // Bounds would zoom fewer people in, and a crop would cut them: those keep the full box.
+        for (key, value) in [("boundsType", json!("OBS_BOUNDS_SCALE_INNER")), ("cropLeft", json!(10))] {
+            {
+                let mut w = obs.world.lock().unwrap();
+                w.transform = transform();
+                w.transform[key] = value;
+                w.patches.clear();
+                w.inputs[2].2["width"] = json!(200);
+            }
+            assert_eq!(run(fit((400, 300), 6)).await.unwrap()["result"], "updated");
+            assert_eq!(run(fit((400, 300), 6)).await.unwrap()["result"], "unchanged");
+            let w = obs.world.lock().unwrap();
+            assert!(w.patches.is_empty() && w.inputs[2].2["width"] == 600);
+        }
     }
 
     #[tokio::test]

@@ -30,7 +30,6 @@ import {
   discordHelp,
   firstSteps,
   obsSetup,
-  changedBoxes,
   USER_LABELS,
   THEMES,
   OTHERS,
@@ -38,7 +37,7 @@ import {
   setPeopleOrder,
   firstSpot,
 } from "../public/editor/logic.js";
-import { buildTiles, boxLayout, boxScale, liveColumns } from "../public/shared/model.js";
+import { buildTiles, boxLayout, boxScale, liveBox, liveColumns } from "../public/shared/model.js";
 import { startRustApp } from "./helpers/rust-app.js";
 
 let app;
@@ -403,8 +402,9 @@ test("box placement: old presets stay on the canvas; a box is sized for its peop
   const b = boxLayout({ users: [] }, p);
   assert.equal(b.count, 3);
   assert.equal(b.cols, 3);
-  // three tiles and two gaps, plus the bleed on both sides
-  assert.equal(b.width, 3 * 100 + 2 * 10 + 2 * b.bleed);
+  // three tiles and two gaps, plus what the theme draws on each side (rounded up to an even size)
+  const exact = 3 * 100 + 2 * 10 + b.bleed.left + b.bleed.right;
+  assert.ok(b.width >= exact && b.width < exact + 2);
   // one more person needs a wider box; a column is one tile wide and three tall
   assert.ok(boxLayout({}, { ...p, layout: { ...p.layout, room: 4 } }).width > b.width);
   const col = boxLayout({}, { ...p, layout: { ...p.layout, direction: "column" } });
@@ -422,30 +422,6 @@ test("box placement: old presets stay on the canvas; a box is sized for its peop
   assert.equal(obsSetup({ ...p, layout: { ...p.layout, placement: "canvas" } }, "").box, false);
 });
 
-test("saving only syncs existing free boxes whose browser dimensions changed", () => {
-  const before = cfg();
-  const p = before.presets[0];
-  p.layout.placement = "box";
-  const saved = structuredClone(before);
-  const box = saved.presets[0];
-  box.layout.alignX = "right";
-  box.style.talkColor = "#ff0000";
-  saved.presets.push({ ...structuredClone(box), id: "new" });
-  assert.deepEqual(changedBoxes(before, saved), []);
-  box.layout.room++;
-  const { width, height } = obsSetup(box, "", saved);
-  assert.deepEqual(changedBoxes(before, saved), [{ preset: box.id, width, height }]);
-  box.layout.placement = "canvas";
-  assert.deepEqual(changedBoxes(before, saved), []);
-  p.mode = "slots";
-  p.users = [];
-  p.usersAfter = [];
-  const fewer = structuredClone(before);
-  fewer.users = [];
-  before.users = [{ id: A }, { id: B }];
-  assert.equal(changedBoxes(before, fewer).length, 1);
-});
-
 test("a changing call fits the fixed box, drops empty grid tracks and returns to full size", () => {
   const p = newPreset("box", "Box");
   Object.assign(p.layout, { placement: "box", room: 4, columns: 4, size: 100, gap: 10, padding: 0 });
@@ -459,12 +435,18 @@ test("a changing call fits the fixed box, drops empty grid tracks and returns to
       assert.equal(n, count);
       const cols = direction === "row" ? n : liveColumns(box, n);
       if (direction === "grid") assert.equal(cols, Math.min(4, count));
-      const w = cols * 110 - 10 + 2 * box.bleed;
-      const h = Math.ceil(n / cols) * 110 - 10 + 2 * box.bleed;
+      const w = cols * 110 - 10 + box.bleed.left + box.bleed.right;
+      const h = Math.ceil(n / cols) * 110 - 10 + box.bleed.top + box.bleed.bottom;
       const k = boxScale(box.width, box.height, w, h);
       assert.equal(k === 1, count <= 4);
       assert.ok(w * k <= box.width + 1e-6 && h * k <= box.height + 1e-6);
       assert.deepEqual(boxLayout({}, p), box);
+      // In OBS the source hugs them: no more than rounding to spare, and never bigger than the full box.
+      const live = liveBox({}, p, count);
+      assert.ok(live.width >= w * k - 1e-3 && live.width < w * k + 2, `${direction} ${count}`);
+      assert.ok(live.height >= h * k - 1e-3 && live.height < h * k + 2, `${direction} ${count}`);
+      assert.ok(live.width <= box.width && live.height <= box.height);
+      if (count === 4) assert.deepEqual(live, { width: box.width, height: box.height });
     }
   }
   assert.equal(boxScale(20, 15, 200, 300), 0.05);

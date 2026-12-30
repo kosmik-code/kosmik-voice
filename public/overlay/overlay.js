@@ -1,6 +1,6 @@
 // Overlay renderer. Live mode: /overlay/<preset> connects to /ws.
 // Preview mode (?preview=1, inside the editor iframe): data arrives by postMessage from the same origin.
-import { buildTiles, findPreset, demoVoice, boxLayout, boxScale, liveColumns } from "/shared/model.js";
+import { buildTiles, findPreset, demoVoice, boxLayout, boxScale, liveBox, liveColumns } from "/shared/model.js";
 
 const params = new URLSearchParams(location.search);
 let presetId = decodeURIComponent(location.pathname.split("/")[2] || "") || params.get("preset") || "main";
@@ -62,7 +62,7 @@ function applyPreset(p, count) {
   const columns = box ? liveColumns(box, count) : l.columns;
   const vars = {
     "--size": `${l.size}px`, "--gap": `${l.gap}px`, "--pad": `${l.padding}px`, "--cols": columns,
-    "--bleed": `${box ? box.bleed : 0}px`,
+    "--box-pad": box ? ["top", "right", "bottom", "left"].map((side) => `${l.padding + box.bleed[side]}px`).join(" ") : "0",
     "--talk": s.talkColor, "--idle-dim": s.idleDim, "--mute-dim": s.muteDim,
     "--name-size": `${s.nameSize}px`, "--radius": radius,
     "--frame-w": `${Math.max(3, Math.round(l.size / 26))}px`,
@@ -155,6 +155,8 @@ function render() {
     if (list.children[i] !== el) list.insertBefore(el, list.children[i] ?? null);
   });
   fitBox();
+  drawn = { preset, count: tiles.length };
+  fitSource();
   showDebug();
 }
 
@@ -167,7 +169,51 @@ function fitBox() {
   const k = boxScale(stage.clientWidth, stage.clientHeight, rect.width, rect.height);
   if (k < 1) list.style.transform = `scale(${k})`;
 }
-window.addEventListener("resize", fitBox);
+
+// Inside OBS, a box-placed source hugs the people on screen, so its outline in OBS is easy to grab and place.
+// The page asks the app, which resizes the source. Without OBS's WebSocket server the box just keeps its size.
+let drawn = null; // last { preset, count } drawn
+let asked = ""; // size already requested, so voice updates don't repeat it
+let askTimer = null;
+let retries = 0;
+
+function fitSource() {
+  if (preview || !window.obsstudio) return;
+  // Nobody on screen: keep the last size, there's nothing to hug.
+  const active = drawn?.count > 0 && drawn.preset.layout.placement === "box";
+  const size = active ? liveBox(state.config, drawn.preset, drawn.count) : null;
+  if (!size || (size.width === window.innerWidth && size.height === window.innerHeight)) {
+    clearTimeout(askTimer);
+    asked = "";
+    retries = 0;
+    return;
+  }
+  const key = `${size.width}x${size.height}`;
+  if (key === asked) return;
+  asked = key;
+  clearTimeout(askTimer);
+  const full = boxLayout(state.config, drawn.preset);
+  const body = JSON.stringify({ preset: presetId, search: location.search, ...size, fullWidth: full.width, fullHeight: full.height });
+  // Make room at once; wait a moment before shrinking in case the person comes straight back.
+  const grows = size.width > window.innerWidth || size.height > window.innerHeight;
+  askTimer = setTimeout(async () => {
+    const r = await fetch("/api/obs/resize", { method: "POST", headers: { "Content-Type": "application/json" }, body })
+      .then((res) => res.json()).catch(() => null);
+    // OBS loads its sources before its WebSocket server is up.
+    if (asked !== key || r?.error !== "obs_closed" || retries >= 12) return;
+    askTimer = setTimeout(() => {
+      retries++;
+      asked = "";
+      fitSource();
+    }, 5000);
+  }, grows ? 0 : 1000);
+}
+
+window.addEventListener("resize", () => {
+  fitBox();
+  asked = "";
+  fitSource();
+});
 
 function showDebug(extra = "") {
   if (!debug) return;

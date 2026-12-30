@@ -4,7 +4,7 @@ import {
   FIELDS, PRESET_LABELS, USER_LABELS, SIM_STATES, uniquePresetId, mapErrors, describePath, isDirty, simulationVoice,
   newUser, removeUser, renameUserId, duplicatePreset, deletePreset, moveItem, assetUsers,
   statusText, getAt, setAt, knownPaths, newPreset, CANVASES, canvasSize, TEMPLATES, LIMIT_PRESETS, presetFromTemplate,
-  callMembers, setAlias, discordHelp, firstSteps, obsSetup, changedBoxes, THEMES, pickLanguage, OTHERS, peopleOrder, setPeopleOrder, firstSpot,
+  callMembers, setAlias, discordHelp, firstSteps, obsSetup, THEMES, pickLanguage, OTHERS, peopleOrder, setPeopleOrder, firstSpot,
 } from "/editor/logic.js";
 import { t, parts, getLanguage, setLanguage } from "/editor/i18n.js";
 import { boxLayout } from "/shared/model.js";
@@ -254,7 +254,6 @@ function change(fn) {
 async function save() {
   if (!dirty()) return;
   $("#save").disabled = true;
-  const before = S.base;
   let r;
   try {
     r = await api("/api/config", { method: "PUT", body: S.draft });
@@ -268,17 +267,6 @@ async function save() {
     S.errors = { fields: {}, summary: [] };
     toast(t("ed.save.ok"));
     render();
-    // A closed OBS must never block saving. No retries on voice updates or reconnects.
-    for (const body of changedBoxes(before, r.data)) {
-      const latest = S.base.presets.find((p) => p.id === body.preset);
-      if (!isBox(latest)) continue;
-      const size = boxLayout(S.base, latest);
-      if (size.width !== body.width || size.height !== body.height) continue;
-      const result = await api("/api/obs/resize", { method: "POST", body }).catch(() => null);
-      if (!result?.ok && !["obs_not_found", "obs_off", "obs_closed"].includes(result?.data?.error)) {
-        toast(t("ed.obs.resizeFailed"), "warn");
-      }
-    }
   } else if (r.status === 400 && r.data?.errors) {
     S.errors = mapErrors(r.data.errors, knownPaths(S.draft));
     toast(r.data.errors.length === 1 ? t("ed.save.invalid1") : t("ed.save.invalidN", { n: r.data.errors.length }), "bad");

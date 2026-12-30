@@ -43,8 +43,9 @@ body.kv-hidden #stage { opacity: 0; }
 #stage.is-anchored.dir-grid.ax-right #tiles { direction: rtl; }
 #stage.is-anchored.dir-grid.ax-right .tile { direction: ltr; }
 
-/* Box placement: the page is a box that OBS moves and resizes. Room around the tiles for names, glows and
-   badges; overlay.js scales #tiles down (towards the chosen corner) when more people join than it fits. */
+/* Box placement: the page is a box that OBS moves and resizes. --box-pad leaves just the room each theme needs
+   around the tiles (boxBleed in model.js: keep it in step with the shadows and animations below); overlay.js
+   scales #tiles down (towards the chosen corner) when more people join than it fits. */
 #stage.is-box { padding: 0; --ox: 0%; --oy: 0%; }
 #stage.is-box.ax-center { --ox: 50%; }
 #stage.is-box.ax-right { --ox: 100%; }
@@ -52,7 +53,7 @@ body.kv-hidden #stage { opacity: 0; }
 #stage.is-box.ay-bottom { --oy: 100%; }
 #stage.is-box #tiles {
   flex: none; width: max-content; height: max-content;
-  padding: calc(var(--pad) + var(--bleed)); transform-origin: var(--ox) var(--oy);
+  padding: var(--box-pad); transform-origin: var(--ox) var(--oy);
 }
 #stage.is-box .name { max-width: calc(var(--size) + min(40px, var(--gap))); }
 

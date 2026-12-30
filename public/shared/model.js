@@ -116,33 +116,127 @@ export function boxCount(config, preset) {
   return Math.max(1, preset?.layout?.room ?? 4);
 }
 
+/** Height the name label adds under a tile, from its margin, padding and 1.25 line height in overlay.css. */
+function nameHeight(theme, frameW, nameSize) {
+  const margin = {
+    neon: Math.max(2, frameW * 0.45) + 12,
+    comic: Math.max(3, frameW * 1.1) + Math.max(4, frameW * 1.4) + 12,
+    glass: 12,
+  }[theme] ?? frameW + 10;
+  return margin + (theme === "neon" ? 6 : 8) + nameSize * 1.25;
+}
+
+/**
+ * How far each theme draws outside its tiles, per side: frames, shadows, glows, badges, long names and the
+ * talking animation. Follows overlay.css, so change both together. Blurs count at 75%: the rest is invisible.
+ */
+function boxBleed(preset, size, gap, frameW, nameH) {
+  const s = preset?.style ?? {};
+  const theme = preset?.theme;
+  const names = s.showNames !== false;
+  const frame = s.frame !== false;
+  const glow = s.talkGlow !== false;
+  const anim = s.talkAnimation ?? "bounce";
+  const comic = theme === "comic";
+  const out = { top: 0, right: 0, bottom: 0, left: 0 };
+  // Tilt or pop (comic) and lift (glass) move the whole picture, with everything drawn around it.
+  const pop = comic ? size * (anim === "none" ? 0.025 : 0.035) : 0;
+  const lift = theme === "glass" && anim !== "none" ? size * 0.04 : 0;
+  const around = (top, right, bottom, left) => {
+    out.top = Math.max(out.top, top + pop + lift);
+    out.right = Math.max(out.right, right + pop);
+    // The name sits below the picture and covers what the picture draws there.
+    out.bottom = Math.max(out.bottom, bottom + pop - nameH);
+    out.left = Math.max(out.left, left + pop);
+  };
+  const even = (v) => around(v, v, v, v);
+  const soft = (blur, spread = 0) => spread + blur * 0.75;
+
+  const [up, side] = {
+    bounce: comic ? [0.21, 0.045] : [0.07, 0], shake: [0.028, 0.055], pulse: [0.055, 0.027],
+  }[anim] ?? [0, 0];
+  around(up * size, side * size, 0, side * size);
+
+  if (comic) {
+    const line = frame ? Math.max(3, frameW * 1.1) : 0;
+    const shadow = (line + Math.max(4, frameW * 1.4)) * 1.07; // grows with the talking pop
+    around(line, shadow, shadow, line);
+  } else if (theme === "neon") {
+    if (glow) even(soft(size * 0.1, size * 0.02));
+  } else if (theme === "glass") {
+    if (frame) around(soft(28) - 10, soft(28), soft(28) + 10, soft(28));
+    even(glow ? soft(size * 0.12, size * 0.015) : 2);
+  } else if (theme === "clean") {
+    if (frame) around(Math.max(frameW, soft(24) - 8), soft(24), soft(24) + 8, soft(24));
+    if (glow) even(soft(28, 6));
+  } else if (frame) {
+    around(frameW, frameW + 12, frameW + 12, frameW);
+  }
+
+  if (s.showMuteIcon !== false) {
+    const [top, right] = { clean: [3, 3], neon: [soft(10, 1), soft(10, 1)], comic: [6, 10], glass: [5, 9] }[theme] ?? [3, 8];
+    around(size * 0.06 + top, size * 0.06 + right, 0, 0);
+  }
+  if (s.showRoles !== false) {
+    const [top, left] = { comic: [size * 0.055 + 5, 5], glass: [4, 6] }[theme] ?? [0, 0];
+    around(size * 0.07 + top, 0, 0, size * 0.05 + left);
+  }
+  if (names) {
+    // A long name may be wider than its tile (see .is-box .name).
+    const over = Math.min(40, gap) / 2;
+    const wide = comic ? (size + 2 * over) * 0.03 : 0;
+    const [right, bottom, left] = {
+      clean: [0, 0, 0], neon: [0, 0, 0], comic: [7 + wide, 7 + wide, 3 + wide], glass: [11, 15, 11],
+    }[theme] ?? [12, 12, 4];
+    out.right = Math.max(out.right, over + right);
+    out.bottom = Math.max(out.bottom, bottom);
+    out.left = Math.max(out.left, over + left);
+  }
+  for (const k of Object.keys(out)) out[k] = Math.ceil(out[k]);
+  return out;
+}
+
+const evenUp = (v) => Math.ceil(v / 2) * 2;
+
 /**
  * Box placement: the browser source is only as big as its people need, so it can be moved and resized in OBS
- * (by hand, or per game by Kosmik Layouts). Returns the source size to type in OBS, the grid columns and the
- * bleed: transparent room around the tiles for names wider than a tile, glows, badges and the talk bounce.
- * Generous on purpose; the overlay also shrinks the people to fit if a theme needs more.
+ * (by hand, or per game by Kosmik Layouts). Returns the source size for a full box (`room` people, or one per
+ * slot), the grid columns and the bleed: room on each side for what the theme draws outside its tiles.
  */
 export function boxLayout(config, preset) {
+  const n = boxCount(config, preset);
+  const l = preset?.layout ?? {};
+  const cols = l.direction === "column" ? 1 : l.direction === "grid" ? Math.min(n, l.columns ?? 4) : n;
+  const { width, height, bleed } = contentSize(preset, cols, Math.ceil(n / cols));
+  return { count: n, cols, bleed, width: evenUp(width), height: evenUp(height) };
+}
+
+/** Full-size width and height of cols x rows tiles, with padding and bleed. */
+function contentSize(preset, cols, rows) {
   const l = preset?.layout ?? {};
   const s = preset?.style ?? {};
   const size = l.size ?? 160;
   const gap = l.gap ?? 24;
   const padding = l.padding ?? 24;
-  const n = boxCount(config, preset);
-  const cols = l.direction === "column" ? 1 : l.direction === "grid" ? Math.min(n, l.columns ?? 4) : n;
-  const rows = Math.ceil(n / cols);
   const frameW = Math.max(3, Math.round(size / 26));
-  const nameH = s.showNames === false ? 0 : Math.ceil((s.nameSize ?? 22) * 1.3 + 8 + frameW + 24);
-  const bleed = Math.ceil(Math.max(24, size * 0.12));
-  const edge = 2 * (padding + bleed);
-  const even = (v) => Math.ceil(v / 2) * 2;
+  const nameH = s.showNames === false ? 0 : nameHeight(preset?.theme, frameW, s.nameSize ?? 22);
+  const bleed = boxBleed(preset, size, gap, frameW, nameH);
   return {
-    count: n,
-    cols,
     bleed,
-    width: even(cols * size + (cols - 1) * gap + edge),
-    height: even(rows * (size + nameH) + (rows - 1) * gap + edge),
+    width: cols * size + (cols - 1) * gap + 2 * padding + bleed.left + bleed.right,
+    height: rows * (size + nameH) + (rows - 1) * gap + 2 * padding + bleed.top + bleed.bottom,
   };
+}
+
+/** Source size that hugs the `count` people on screen. Never bigger than the full box: past that they shrink. */
+export function liveBox(config, preset, count) {
+  const full = boxLayout(config, preset);
+  const direction = preset?.layout?.direction;
+  const cols = direction === "column" ? 1 : direction === "grid" ? liveColumns(full, count) : count;
+  const { width, height } = contentSize(preset, cols, Math.ceil(count / cols));
+  const k = boxScale(full.width, full.height, width, height);
+  // The tiny margin keeps floating point noise from adding two pixels.
+  return { width: evenUp(width * k - 1e-6), height: evenUp(height * k - 1e-6) };
 }
 
 /** Use only occupied grid tracks so a small call stays on its chosen edge. */
